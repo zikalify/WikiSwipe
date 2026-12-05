@@ -5,7 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>WikiSwipe</title>
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="icon" href="favicon.ico" sizes="any">
+<link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
 <meta name="theme-color" content="#0f1115">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -107,14 +109,20 @@ var card=$('card'), scroll=$('articleScroll'), loading=$('loading'),
     aTitle=$('aTitle'), aDesc=$('aDesc'), aHero=$('aHero'), aBody=$('aBody'),
     star=$('star'), hint=$('hint');
 
-var state={stack:[],idx:-1,profile:{},bookmarks:[],shownAt:0,seen:{},prefetch:null,busy:false};
+var state={stack:[],idx:-1,profile:{},bookmarks:[],shownAt:0,maxDepth:0,seen:{},prefetch:null,busy:false};
 
 /* ---------- cookies ---------- */
 function setCookie(n,v){ document.cookie=n+'='+encodeURIComponent(v)+';path=/;max-age=31536000;SameSite=Lax'; }
 function getCookie(n){ var m=document.cookie.match(new RegExp('(?:^|; )'+n+'=([^;]*)')); return m?decodeURIComponent(m[1]):null; }
 function loadState(){
   try{ state.profile=JSON.parse(getCookie('ws_profile')||'{}')||{}; }catch(e){ state.profile={}; }
-  try{ state.bookmarks=JSON.parse(getCookie('ws_bm')||'[]')||[]; }catch(e){ state.bookmarks=[]; }
+  var ls=null,ck=null;
+  try{ ls=JSON.parse(localStorage.getItem('ws_bm')||'null'); }catch(e){ ls=null; }
+  try{ ck=JSON.parse(getCookie('ws_bm')||'[]')||[]; }catch(e){ ck=[]; }
+  var merged=(ls||[]).slice();
+  ck.forEach(function(t){ if(merged.indexOf(t)===-1) merged.push(t); });
+  state.bookmarks=merged;
+  if(ck.length||ls===null){ try{ localStorage.setItem('ws_bm',JSON.stringify(merged)); if(ck.length) document.cookie='ws_bm=;path=/;max-age=0;SameSite=Lax'; }catch(e){} }
 }
 function saveProfile(){
   var entries=Object.keys(state.profile).map(function(k){return [k,state.profile[k]];});
@@ -123,7 +131,7 @@ function saveProfile(){
   state.profile=pruned;
   setCookie('ws_profile',JSON.stringify(pruned));
 }
-function saveBookmarks(){ setCookie('ws_bm',JSON.stringify(state.bookmarks.slice(0,40))); }
+function saveBookmarks(){ try{ localStorage.setItem('ws_bm',JSON.stringify(state.bookmarks)); }catch(e){ toast('Could not save bookmarks'); } }
 
 /* ---------- wikipedia api ---------- */
 var API='https://en.wikipedia.org/w/api.php';
@@ -210,6 +218,7 @@ function buildArticle(title){
       desc:(sum&&sum.description)||'',
       hero:(sum&&sum.thumbnail&&sum.thumbnail.source)||'',
       body:body,
+      words:(body.replace(/<[^>]*>/g,' ').trim().split(/\s+/).filter(Boolean).length),
       topics:cleanTopics(cats)
     };
   });
@@ -223,13 +232,42 @@ function bump(topics,d){
     state.profile[t]=Math.round(s*100)/100;
   });
 }
+/* Engagement scoring: time vs expected read time, plus scroll depth, relative to your own median. */
+var WPM=200, MIN_HISTORY=10;
+function loadEng(){ try{ var a=JSON.parse(localStorage.getItem('ws_eng')||'[]'); return Array.isArray(a)?a:[]; }catch(e){ return []; } }
+function saveEng(a){ try{ localStorage.setItem('ws_eng',JSON.stringify(a.slice(-60))); }catch(e){} }
+function median(a){ var b=a.slice().sort(function(x,y){return x-y;}), m=Math.floor(b.length/2); return b.length%2?b[m]:(b[m-1]+b[m])/2; }
+function readDepth(){
+  var h=scroll.scrollHeight, c=scroll.clientHeight;
+  if(h<=c+4) return 1;
+  return Math.min(1,(scroll.scrollTop+c)/h);
+}
+scroll.addEventListener('scroll',function(){ if(state.clearing) return; var d=readDepth(); if(d>state.maxDepth) state.maxDepth=d; },{passive:true});
+function engagement(art,dt){
+  var words=Math.min(art.words||300,1500);
+  var expected=Math.max(10,words/WPM*60);
+  var timeFrac=Math.min(1,dt/expected);
+  var depth=state.maxDepth||0;
+  return 0.6*timeFrac+0.4*depth;
+}
 function applyDwell(){
   if(!state.shownAt||state.idx<0) return;
   var art=state.stack[state.idx];
   if(!art) return;
-  var dt=(Date.now()-state.shownAt)/1000;
-  if(dt>=8) bump(art.topics,Math.min(4,dt/12));
-  else if(dt<4) bump(art.topics,-0.5);
+  var dt=Math.min(600,(Date.now()-state.shownAt)/1000);
+  var hist=loadEng();
+  var e=engagement(art,dt);
+  if(hist.length<MIN_HISTORY){
+    if(dt>=8) bump(art.topics,Math.min(4,dt/12));
+    else if(dt<4) bump(art.topics,-0.5);
+  } else {
+    var med=Math.max(0.1,median(hist));
+    var rel=e/med;
+    if(dt<2) bump(art.topics,-0.5);
+    else if(rel>=1.15) bump(art.topics,Math.min(4,1+3*(rel-1)));
+    else if(rel<0.5) bump(art.topics,-0.5);
+  }
+  hist.push(Math.round(e*1000)/1000); saveEng(hist);
   state.shownAt=0;
   saveProfile();
 }
@@ -280,13 +318,19 @@ function updateStar(){
   star.className='rbtn'+(on?' on':'');
   star.innerHTML=on?'&#9733;':'&#9734;';
 }
+function clearView(){
+  state.clearing=true;
+  aTitle.textContent=''; aDesc.textContent=''; aBody.innerHTML='';
+  aHero.removeAttribute('src'); aHero.style.display='none'; scroll.scrollTop=0;
+}
 function render(art){
+  aHero.removeAttribute('src');
   aTitle.textContent=art.title;
   aDesc.textContent=art.desc;
   if(art.hero){ aHero.src=art.hero; aHero.style.display='block'; } else { aHero.style.display='none'; }
   aBody.innerHTML=art.body;
   scroll.scrollTop=0;
-  state.shownAt=Date.now();
+  state.clearing=false; state.shownAt=Date.now(); state.maxDepth=(art.words<120)?1:0;
   state.seen[art.title]=true;
   updateStar();
   hideLoading();
@@ -356,9 +400,9 @@ $('bmClose').addEventListener('click',function(){ $('bmPanel').className=''; });
 /* ---------- swipe ---------- */
 var sx=0,sy=0,dx=0,drag=false,lock=null;
 function slideOut(dir,fn){
-  card.style.transition='transform .22s ease';
+  card.style.transition='transform .12s ease-out';
   card.style.transform='translateX('+(dir*110)+'%)';
-  setTimeout(function(){ card.style.transition='none'; card.style.transform='translateX(0)'; fn(); },180);
+  setTimeout(function(){ clearView(); card.style.transition='none'; card.style.transform='translateX(0)'; fn(); },120);
 }
 function dragStart(x,y){ sx=x; sy=y; dx=0; drag=true; lock=null; card.style.transition='none'; }
 function dragMove(x,y,e){
