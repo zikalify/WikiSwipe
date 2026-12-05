@@ -192,7 +192,16 @@ var card=$('card'), scroll=$('articleScroll'), loading=$('loading'),
     aTitle=$('aTitle'), aDesc=$('aDesc'), aHero=$('aHero'), aBody=$('aBody'),
     star=$('star');
 
-var state={stack:[],idx:-1,profile:{},profileTs:{},recentCats:[],bookmarks:[],shownAt:0,maxDepth:0,noScroll:false,activeMs:0,lastTick:0,lastInteract:0,noDepthUntil:0,restoring:false,seen:{},seenOrder:[],queue:[],filling:0,busy:false};
+var state={stack:[],idx:-1,profile:{},profileTs:{},terms:{},termsTs:{},famScores:{},famTs:{},recentCats:[],recentFams:[],bookmarks:[],shownAt:0,maxDepth:0,noScroll:false,activeMs:0,lastTick:0,lastInteract:0,noDepthUntil:0,restoring:false,seen:{},seenOrder:[],queue:[],filling:0,busy:false};
+/* ---------- recommendation tuning (all knobs in one place) ---------- */
+var DECAY_CAT_DAYS=7;    /* genre-level categories: slow fade */
+var DECAY_TERM_DAYS=1;   /* trend-like keywords and names: fast fade */
+var DECAY_FAM_DAYS=7;    /* topic families (genre level): slow fade */
+var EXPLORE_RATE=0.17;   /* share of picks drawn from outside top interests */
+var FAM_SUPPRESS=-3;     /* family score at or below this: family excluded everywhere */
+var FAM_CAP=3;           /* max articles of one family within the last 10 shown */
+var TERM_BUMP=0.5;       /* keyword bump size relative to the category bump */
+var CAT_MAX=40, TERM_MAX=50, FAM_MAX=12;
 
 /* ---------- cookies ---------- */
 function setCookie(n,v){ document.cookie=n+'='+encodeURIComponent(v)+';path=/;max-age=31536000;SameSite=Lax'; }
@@ -211,8 +220,13 @@ function loadState(){
   loadSeen();
   try{
     var po=JSON.parse(getCookie('ws_profile')||'{}')||{};
-    if(po.s){ state.profile=po.s; state.profileTs=po.t||{}; } else { state.profile=po; state.profileTs={}; }
+    if(po.s){ state.profile=po.s; state.profileTs=po.t||{}; state.terms=po.w||{}; state.termsTs=po.wt||{}; state.famScores=po.f||{}; state.famTs=po.ft||{}; }
+    else { state.profile=po; state.profileTs={}; }
   }catch(e){ state.profile={}; state.profileTs={}; }
+  /* migrate millisecond timestamps from the previous release to day numbers */
+  [state.profileTs,state.termsTs,state.famTs].forEach(function(m){ Object.keys(m).forEach(function(k){ if(m[k]>1000000) m[k]=Math.round(m[k]/864e5); }); });
+  /* drop structural mega-categories from profiles saved before they were filtered */
+  Object.keys(state.profile).forEach(function(k){ if(CAT_BAD.test(k)){ delete state.profile[k]; delete state.profileTs[k]; } });
   decayProfile();
   var ls=null,ck=null;
   try{ ls=JSON.parse(localStorage.getItem('ws_bm')||'null'); }catch(e){ ls=null; }
@@ -222,29 +236,45 @@ function loadState(){
   state.bookmarks=merged;
   if(ck.length||ls===null){ try{ localStorage.setItem('ws_bm',JSON.stringify(merged)); if(ck.length) document.cookie='ws_bm=;path=/;max-age=0;SameSite=Lax'; }catch(e){} }
 }
-/* Recency: category scores decay toward zero with a two-week half-life, so old interests fade
-   unless they are re-engaged; old dislikes fade the same way. */
-var DECAY_HL=14*864e5;
-function decayProfile(){
-  var now=Date.now();
-  Object.keys(state.profile).forEach(function(k){
-    var ts=state.profileTs[k]||now;
-    var v=state.profile[k]*Math.pow(0.5,(now-ts)/DECAY_HL);
-    if(v<0.05&&v>-0.05){ delete state.profile[k]; delete state.profileTs[k]; return; }
-    state.profile[k]=Math.round(v*100)/100; state.profileTs[k]=now;
+/* Recency: scores decay toward zero per kind (see tuning block). Old interests and dislikes fade
+   unless they are re-engaged; keywords and names fade fast, genre-level categories and families slowly. */
+function decayMap(map,tsmap,hlDays){
+  var nowD=Date.now()/864e5;
+  Object.keys(map).forEach(function(k){
+    var ts=tsmap[k]||nowD;
+    var v=map[k]*Math.pow(0.5,(nowD-ts)/hlDays);
+    if(v<0.05&&v>-0.05){ delete map[k]; delete tsmap[k]; return; }
+    map[k]=Math.round(v*100)/100; tsmap[k]=Math.round(nowD);
   });
 }
-/* Session cool-down: topics of the last few articles shown get half weight on the next pick. */
+function decayProfile(){
+  decayMap(state.profile,state.profileTs,DECAY_CAT_DAYS);
+  decayMap(state.terms,state.termsTs,DECAY_TERM_DAYS);
+  decayMap(state.famScores,state.famTs,DECAY_FAM_DAYS);
+}
+/* Session cool-down: topics of the last few articles shown lose half their weight per showing. */
 function cooledEntries(entries){
-  return entries.map(function(e){ return state.recentCats.indexOf(e[0])>-1?[e[0],e[1]*0.5]:e; });
+  return entries.map(function(e){
+    var c=0; state.recentCats.forEach(function(t){ if(t===e[0]) c++; });
+    return c?[e[0],Math.round(e[1]*Math.pow(0.5,c)*100)/100]:e;
+  });
 }
 function saveProfile(){
+  var nowD=Math.round(Date.now()/864e5);
   var entries=Object.keys(state.profile).map(function(k){return [k,state.profile[k]];});
   entries.sort(function(a,b){return b[1]-a[1];});
   var pruned={},prunedTs={};
-  entries.slice(0,40).forEach(function(e){ pruned[e[0]]=Math.round(e[1]*100)/100; prunedTs[e[0]]=state.profileTs[e[0]]||Date.now(); });
-  state.profile=pruned; state.profileTs=prunedTs;
-  setCookie('ws_profile',JSON.stringify({s:pruned,t:prunedTs}));
+  entries.slice(0,CAT_MAX).forEach(function(e){ pruned[e[0]]=Math.round(e[1]*100)/100; prunedTs[e[0]]=state.profileTs[e[0]]||nowD; });
+  var te=Object.keys(state.terms).map(function(k){return [k,state.terms[k]];});
+  te.sort(function(a,b){return b[1]-a[1];});
+  var tp={},tpTs={};
+  te.slice(0,TERM_MAX).forEach(function(e){ if(e[1]<=0) return; tp[e[0]]=Math.round(e[1]*100)/100; tpTs[e[0]]=state.termsTs[e[0]]||nowD; });
+  var fe=Object.keys(state.famScores).map(function(k){return [k,state.famScores[k]];});
+  fe.sort(function(a,b){return b[1]-a[1];});
+  var fp={},fpTs={};
+  fe.slice(0,FAM_MAX).forEach(function(e){ fp[e[0]]=Math.round(e[1]*100)/100; fpTs[e[0]]=state.famTs[e[0]]||nowD; });
+  state.profile=pruned; state.profileTs=prunedTs; state.terms=tp; state.termsTs=tpTs; state.famScores=fp; state.famTs=fpTs;
+  setCookie('ws_profile',JSON.stringify({s:pruned,t:prunedTs,w:tp,wt:tpTs,f:fp,ft:fpTs}));
 }
 function saveBookmarks(){ try{ localStorage.setItem('ws_bm',JSON.stringify(state.bookmarks)); }catch(e){ toast('Could not save bookmarks'); } }
 
@@ -306,7 +336,27 @@ function fetchCategories(title){
     });
 }
 
-var CAT_BAD=/articles|pages |wikipedia|cs1|dmy dates|webarchive|commons|stub|template|unsupported|tracking|hidden|use \w+ english|all \w+ lacking|dead/i;
+var CAT_BAD=/articles|pages |wikipedia|cs1|dmy dates|webarchive|commons|stub|template|unsupported|tracking|hidden|use \w+ english|all \w+ lacking|dead|\d{4} births|\d{4} deaths|living people|year of birth|place of birth|people from /i;
+/* Coarse topic families: used for negative generalisation (skipping several footballers suppresses the whole
+   family, not just the categories of those articles) and for the per-family cap on what gets shown. */
+var FAM_RULES=[
+  ['football',/football|soccer|fifa|uefa|world cup|premier league|champions league/i],
+  ['cricket',/cricket/i],
+  ['military',/military|war|battle|navy|army/i],
+  ['politics',/politic|election|government|parliament/i],
+  ['music',/album|musician|singer|band|songs|records/i],
+  ['film-tv',/film|television|actor|actress|series/i],
+  ['geography',/villages|towns|cities|districts|counties|municipal|populated places|provinces/i],
+  ['species',/moths|butterfl|beetles|species|genera|plants|fungi|birds/i],
+  ['transport',/railway|stations|roads|highways|airlines|aircraft|ships/i],
+  ['sports',/players|athletes|olympics|championships|league|tennis|basketball|baseball/i],
+  ['biography',/\d{4} births|\d{4} deaths|living people/i]
+];
+function famOf(title,cats){
+  var s=title+' '+(cats||[]).join(' ');
+  for(var i=0;i<FAM_RULES.length;i++) if(FAM_RULES[i][1].test(s)) return FAM_RULES[i][0];
+  return 'other';
+}
 function cleanTopics(cats){
   var out=[];
   for(var i=0;i<cats.length && out.length<6;i++){
@@ -428,14 +478,33 @@ function buildArticle(title){
 }
 
 /* ---------- learning ---------- */
-function bump(topics,d){
-  var now=Date.now();
-  topics.forEach(function(t){
-    var s=(state.profile[t]||0)+d;
+function bumpInto(map,tsmap,list,d){
+  var nowD=Math.round(Date.now()/864e5);
+  list.forEach(function(t){
+    var s=(map[t]||0)+d;
     if(s>50)s=50; if(s<-10)s=-10;
-    state.profile[t]=Math.round(s*100)/100;
-    state.profileTs[t]=now;
+    map[t]=Math.round(s*100)/100; tsmap[t]=nowD;
   });
+}
+function bump(topics,d){ bumpInto(state.profile,state.profileTs,topics,d); }
+function bumpTerms(terms,d){ bumpInto(state.terms,state.termsTs,terms,d); }
+function bumpFam(fam,d){ if(fam&&fam!=='other') bumpInto(state.famScores,state.famTs,[fam],d); }
+/* Distinctive terms from the article text: real words, common words dropped, frequency capped.
+   These learn what an article is ABOUT when its categories are too coarse. */
+var STOPWORDS={};
+'about,above,across,after,again,against,also,among,and,another,any,are,around,because,became,become,been,before,began,being,below,between,both,but,called,came,can,could,day,days,did,does,done,down,during,each,early,either,even,ever,every,few,first,for,form,found,four,from,further,gave,get,give,given,goes,going,gone,good,great,had,has,have,having,her,here,hers,high,him,himself,his,how,however,into,its,itself,just,keep,kept,know,known,large,last,late,later,least,left,less,life,like,likely,list,little,long,look,made,main,major,make,makes,making,man,many,may,men,might,more,most,much,must,name,named,names,near,need,never,new,next,not,notable,now,number,off,often,old,once,one,only,other,others,our,out,over,own,part,people,per,place,point,published,put,rather,real,right,said,same,say,second,see,seem,seems,seen,several,she,should,show,shown,side,similar,since,small,some,something,still,such,take,taken,takes,than,that,the,their,them,then,there,these,they,thing,things,think,this,those,though,three,through,time,times,told,too,took,total,toward,towards,two,under,until,upon,use,used,uses,using,very,via,was,way,ways,well,went,were,what,when,where,which,while,who,whole,whom,whose,why,will,with,within,without,women,work,works,world,would,year,years,yet,you,young,your'.split(',').forEach(function(w){ STOPWORDS[w]=1; });
+function extractTerms(art){
+  var text=(art.body||'').replace(/<[^>]*>/g,' ').slice(0,20000);
+  var counts={};
+  var words=text.toLowerCase().match(/[a-z][a-z'-]{3,}/g)||[];
+  words.forEach(function(w){
+    w=w.replace(/^[-']+|[-']+$/g,'');
+    if(w.length<4||STOPWORDS[w]) return;
+    counts[w]=(counts[w]||0)+1;
+  });
+  return Object.keys(counts).map(function(k){ return [k,Math.min(counts[k],3)]; })
+    .sort(function(a,b){ return b[1]-a[1]; }).slice(0,8)
+    .map(function(e){ return e[0]; });
 }
 /* Engagement scoring: time vs expected read time, plus scroll depth, relative to your own median. */
 var WPM=200, MIN_HISTORY=10;
@@ -481,15 +550,21 @@ function applyDwell(){
   var dt=Math.min(600,state.activeMs/1000);
   var hist=loadEng();
   var e=engagement(art,dt);
+  var terms=art._terms||(art._terms=extractTerms(art));
+  var fam=famOf(art.title,art.topics);
+  /* completion as a second multiplier: a bump counts fully only when most of the article was seen */
+  var mult=0.5+0.5*Math.min(1,(state.noScroll?1:state.maxDepth||0)/0.85);
+  var neg=function(){ bump(art.topics,-0.5); bumpTerms(terms,-0.25); bumpFam(fam,-1); };
+  var pos=function(d){ var dd=Math.min(5,d*mult); bump(art.topics,dd); bumpTerms(terms,dd*TERM_BUMP); bumpFam(fam,0.5); };
   if(hist.length<MIN_HISTORY){
-    if(dt>=8) bump(art.topics,Math.min(4,dt/12));
-    else if(dt<4) bump(art.topics,-0.5);
+    if(dt>=8) pos(dt/12);
+    else if(dt<4) neg();
   } else {
     var med=Math.max(0.1,median(hist));
     var rel=e/med;
-    if(dt<2) bump(art.topics,-0.5);
-    else if(rel>=1.15) bump(art.topics,Math.min(4,1+3*(rel-1)));
-    else if(rel<0.5) bump(art.topics,-0.5);
+    if(dt<2) neg();
+    else if(rel>=1.15) pos(1+3*(rel-1));
+    else if(rel<0.5) neg();
   }
   hist.push(Math.round(e*1000)/1000); saveEng(hist);
   state.shownAt=0;
@@ -502,30 +577,104 @@ function weightedPick(entries){
   for(i=0;i<entries.length;i++){ r-=entries[i][1]; if(r<=0) return entries[i][0]; }
   return entries[entries.length-1][0];
 }
+/* Candidate pools are generated separately from ranking. Pools return {title,fam,score} lists;
+   rankPick applies the shared rules: never seen, okTitle, suppressed families excluded,
+   per-family cap on recent shows, then a weighted pick. */
+function famSuppressed(fam){ return (state.famScores[fam]||0)<=FAM_SUPPRESS; }
+function famAtCap(fam){
+  if(!fam||fam==='other') return false;
+  var c=0; state.recentFams.forEach(function(f){ if(f===fam) c++; });
+  return c>=FAM_CAP;
+}
+function rankPick(cands){
+  var ok=cands.filter(function(c){
+    return c.title&&okTitle(c.title)&&!state.seen[c.title]&&!famSuppressed(c.fam)&&!famAtCap(c.fam);
+  });
+  if(!ok.length) return null;
+  var entries=ok.map(function(c){ return [c.title,Math.max(0.2,c.score+2*(state.famScores[c.fam]||0))]; });
+  return weightedPick(entries);
+}
+function fetchRandomBatch(){
+  return jget(API+'?action=query&format=json&origin=*&generator=random&grnnamespace=0&grnlimit=20&prop=categories&cllimit=50&clnamespace=14')
+    .then(function(d){
+      return Object.keys((d.query&&d.query.pages)||{}).map(function(k){
+        var p=d.query.pages[k];
+        return {title:p.title,cats:(p.categories||[]).map(function(c){ return c.title.replace(/^Category:/,''); }),fam:0};
+      }).map(function(c){ c.fam=famOf(c.title,c.cats); return c; });
+    },function(){ return []; });
+}
+var popCache={at:0,titles:[]};
+function fetchPopular(){
+  if(Date.now()-popCache.at<3600e3&&popCache.titles.length) return Promise.resolve(popCache.titles);
+  var d=new Date(Date.now()-864e5);
+  var y=d.getUTCFullYear(), m=('0'+(d.getUTCMonth()+1)).slice(-2), dd=('0'+d.getUTCDate()).slice(-2);
+  return jget('https://en.wikipedia.org/api/rest_v1/feed/featured/'+y+'/'+m+'/'+dd)
+    .then(function(f){
+      var t=((f.mostread&&f.mostread.articles)||[]).map(function(a){ return a.title; }).filter(okTitle);
+      if(t.length) popCache={at:Date.now(),titles:t};
+      return popCache.titles;
+    },function(){ return popCache.titles; });
+}
+/* Keyword pool: full-text search on the top learned terms, with result categories for family rules. */
+function searchByTerms(){
+  var entries=Object.keys(state.terms).map(function(k){return [k,state.terms[k]];}).filter(function(e){return e[1]>0;});
+  if(!entries.length) return Promise.resolve([]);
+  var pool=entries.slice(), picked=[];
+  for(var i=0;i<3&&pool.length;i++){
+    var t=weightedPick(pool); picked.push(t);
+    pool=pool.filter(function(e){ return e[0]!==t; });
+  }
+  return jget(API+'?action=query&format=json&origin=*&generator=search&gsrnamespace=0&gsrlimit=15&prop=categories&cllimit=50&clnamespace=14&gsrsearch='+encodeURIComponent(picked.join(' ')))
+    .then(function(d){
+      var pages=Object.keys((d.query&&d.query.pages)||{}).map(function(k){ return d.query.pages[k]; });
+      pages.sort(function(a,b){ return (a.index||99)-(b.index||99); });
+      return pages.map(function(p,i){
+        var cats=(p.categories||[]).map(function(c){ return c.title.replace(/^Category:/,''); });
+        return {title:p.title,fam:famOf(p.title,cats),score:3-Math.min(i,10)*0.2};
+      });
+    },function(){ return []; });
+}
 function pickNextTitle(){
   var entries=cooledEntries(Object.keys(state.profile).map(function(k){return [k,state.profile[k]];}).filter(function(e){return e[1]>0;}));
-  var discovery=entries.length===0||Math.random()<0.25;
-  if(!discovery){
-    var chain=Promise.resolve(null);
-    for(var attempt=0;attempt<4;attempt++){
-      chain=chain.then(function(found){
-        if(found) return found;
-        var topic=weightedPick(entries);
-        return pickFromCategory(topic,0).catch(function(){ return null; });
-      });
-    }
-    return chain.then(function(found){
-      if(found) return found;
-      return randomUnseen();
-    });
+  var hasTerms=Object.keys(state.terms).some(function(k){ return state.terms[k]>0; });
+  var explore=Math.random()<EXPLORE_RATE||(entries.length===0&&!hasTerms);
+  var steps,i;
+  if(explore){
+    /* exploration slice: popular and random picks from outside the interest profile, negatives still apply */
+    steps=[
+      function(){ return fetchPopular().then(function(ts){ return rankPick(ts.map(function(t){ return {title:t,fam:famOf(t,[]),score:1.5}; })); }); },
+      function(){ return fetchRandomBatch().then(function(cs){ return rankPick(cs.map(function(c){ return {title:c.title,fam:c.fam,score:1}; })); }); }
+    ];
+  } else {
+    var catPick=function(){
+      if(!entries.length) return Promise.resolve(null);
+      var topic=weightedPick(entries);
+      var fam=famOf(topic,[topic]);
+      if(famSuppressed(fam)||famAtCap(fam)) return Promise.resolve(null);
+      return pickFromCategory(topic,0).then(function(t){
+        if(!t) return null;
+        var tf=famOf(t,[]);
+        if((tf!=='other'&&(famSuppressed(tf)||famAtCap(tf)))||(fam!=='other'&&(famSuppressed(fam)||famAtCap(fam)))) return null;
+        return t;
+      },function(){ return null; });
+    };
+    var termPick=function(){ return searchByTerms().then(function(cs){ return rankPick(cs); }); };
+    steps=hasTerms?[catPick,termPick,catPick,termPick]:[catPick,catPick,catPick,catPick];
   }
-  return randomUnseen();
+  var chain=Promise.resolve(null);
+  steps.forEach(function(step){ chain=chain.then(function(found){ return found?found:step(); }); });
+  return chain.then(function(found){ return found?found:randomUnseen(); });
 }
 function randomUnseen(n){
   n=n||0;
-  return fetchRandomTitle().then(function(t){
-    if((state.seen[t]||!okTitle(t))&&n<8) return randomUnseen(n+1);
-    return t;
+  return fetchRandomBatch().then(function(cs){
+    var t=rankPick(cs.map(function(c){ return {title:c.title,fam:c.fam,score:1}; }));
+    if(t) return t;
+    if(n<3) return randomUnseen(n+1);
+    return fetchRandomTitle().then(function(t2){
+      if((state.seen[t2]||!okTitle(t2))&&n<8) return randomUnseen(n+1);
+      return t2;
+    });
   });
 }
 /* Pick + build with automatic retries, so a bad pick (list, disambiguation, thin page) never shows an error. */
@@ -562,6 +711,10 @@ function render(art){
   markSeen(art.title);
   (art.topics||[]).forEach(function(t){ var i=state.recentCats.indexOf(t); if(i>-1) state.recentCats.splice(i,1); state.recentCats.push(t); });
   while(state.recentCats.length>10) state.recentCats.shift();
+  var fam=famOf(art.title,art.topics);
+  var fi=state.recentFams.indexOf(fam); if(fi>-1) state.recentFams.splice(fi,1);
+  state.recentFams.push(fam);
+  while(state.recentFams.length>10) state.recentFams.shift();
   updateStar();
   hideLoading();
   try{ localStorage.setItem('ws_cur',art.title); }catch(e){}
