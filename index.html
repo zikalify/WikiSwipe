@@ -486,7 +486,7 @@ function stripDupDesc(body,desc){
   if(t===d||(d.length>15&&t.indexOf(d)===0)) return body.slice(0,i)+body.slice(i+m[0].length);
   return body;
 }
-function buildArticle(title){
+function buildArticle(title,requireUnseen){
   title=String(title).replace(/_/g,' ');
   return Promise.all([fetchSummary(title).catch(function(){return null;}),
                       fetchHtml(title).catch(function(){return null;}),
@@ -495,6 +495,10 @@ function buildArticle(title){
     var sum=rs[0], html=rs[1], cats=rs[2];
     if(sum&&sum.type==='disambiguation') throw new Error('dab');
     if(!html) throw new Error('nohtml');
+    /* resolve redirects to the canonical title, so an alias of an already-seen article counts as seen */
+    var canon=(sum&&sum.titles&&(sum.titles.canonical||sum.titles.normalized));
+    if(canon) title=String(canon).replace(/_/g,' ');
+    if(requireUnseen&&state.seen[title]) throw new Error('seen');
     var body=extractReader(html);
     var desc=(sum&&sum.description)||'';
     body=stripDupDesc(body,desc);
@@ -554,10 +558,42 @@ scroll.addEventListener('scroll',function(){ if(state.clearing||Date.now()<state
 var IDLE_MS=30000;
 function noteInteract(){ state.lastInteract=Date.now(); }
 ['touchstart','touchmove','mousedown','wheel','keydown','scroll'].forEach(function(ev){ window.addEventListener(ev,noteInteract,{passive:true,capture:true}); });
+/* Which text blocks were actually on screen, and for how long. Keyword learning uses only these. */
+var blockObs=null, visBlocks={};
+function observeBlocks(art){
+  if(blockObs) blockObs.disconnect();
+  visBlocks={};
+  art._blocks=[]; art._blockMs={};
+  var kids=aBody.children;
+  for(var i=0;i<kids.length;i++){ art._blocks.push((kids[i].textContent||'').slice(0,2000)); kids[i].setAttribute('data-bi',i); }
+  if(!('IntersectionObserver' in window)) return;
+  blockObs=new IntersectionObserver(function(entries){
+    entries.forEach(function(en){
+      var k=en.target.getAttribute('data-bi');
+      if(en.isIntersecting) visBlocks[k]=1; else delete visBlocks[k];
+    });
+  },{root:scroll,threshold:0.5});
+  for(var j=0;j<kids.length;j++) blockObs.observe(kids[j]);
+}
+/* Terms from the parts actually read: blocks visible at least ~0.8s, weighted by visible time (2s ~ 1, 10s+ ~ 5). */
+function readTerms(art){
+  var res={},blocks=art._blocks||[],ms=art._blockMs||{};
+  Object.keys(ms).forEach(function(i){
+    var t=ms[i];
+    if(t<800||!blocks[i]) return;
+    var w=Math.min(5,Math.round(t/2000*10)/10);
+    extractTerms({body:blocks[i]}).forEach(function(term){ res[term]=(res[term]||0)+w; });
+  });
+  return Object.keys(res).map(function(k){return [k,res[k]];}).sort(function(a,b){return b[1]-a[1];}).slice(0,8).map(function(e){return e[0];});
+}
 function activeTick(now,visible){
   var delta=state.lastTick?Math.min(1500,now-state.lastTick):0;
   state.lastTick=now;
-  if(visible&&state.shownAt&&!state.clearing&&(now-state.lastInteract)<IDLE_MS) state.activeMs+=delta;
+  if(visible&&state.shownAt&&!state.clearing&&(now-state.lastInteract)<IDLE_MS){
+    state.activeMs+=delta;
+    var art=state.stack[state.idx];
+    if(art&&art._blockMs){ for(var k in visBlocks) art._blockMs[k]=(art._blockMs[k]||0)+delta; }
+  }
 }
 setInterval(function(){ activeTick(Date.now(),document.visibilityState==='visible'); },500);
 document.addEventListener('visibilitychange',function(){ state.lastTick=Date.now(); });
@@ -583,12 +619,17 @@ function applyDwell(){
   var dt=Math.min(600,state.activeMs/1000);
   var hist=loadEng();
   var e=engagement(art,dt);
-  var terms=art._terms||(art._terms=extractTerms(art));
+  /* positive learning uses only terms from blocks that were on screen long enough; a quick skip has none,
+     so negatives fall back to whole-article terms (the title and lead were still seen) */
+  var readT=readTerms(art);
+  var negT=readT.length?readT:(art._termsFb||(art._termsFb=extractTerms(art)));
+  readT.forEach(function(t){ state.recentTerms.push(t); });
+  while(state.recentTerms.length>24) state.recentTerms.shift();
   var fam=famOf(art.title,art.topics);
   /* completion as a second multiplier: a bump counts fully only when most of the article was seen */
   var mult=0.5+0.5*Math.min(1,(state.noScroll?1:state.maxDepth||0)/0.85);
-  var neg=function(){ bump(art.topics,-0.5); bumpTerms(terms,-0.25); bumpFam(fam,-1); };
-  var pos=function(d){ var dd=Math.min(5,d*mult); bump(art.topics,dd); bumpTerms(terms,dd*TERM_BUMP); bumpFam(fam,0.5); };
+  var neg=function(){ bump(art.topics,-0.5); bumpTerms(negT,-0.25); bumpFam(fam,-1); };
+  var pos=function(d){ var dd=Math.min(5,d*mult); bump(art.topics,dd); if(readT.length) bumpTerms(readT,dd*TERM_BUMP); bumpFam(fam,0.5); };
   if(hist.length<MIN_HISTORY){
     if(dt>=8) pos(dt/12);
     else if(dt<4) neg();
@@ -685,9 +726,17 @@ function pickNextTitle(){
   var explore=Math.random()<EXPLORE_RATE||(entries.length===0&&!hasTerms);
   var steps,i;
   if(explore){
-    /* exploration slice: popular and random picks from outside the interest profile, negatives still apply */
+    /* exploration slice: popular and random picks from outside the interest profile, negatives still apply.
+       The pools are MERGED, not tried in order: popular-first made every fresh profile see the same daily
+       mostread list all session (the same 40 articles for every user that day). Mixing in randoms dilutes it. */
     steps=[
-      function(){ return fetchPopular().then(function(ts){ return rankPick(ts.map(function(t){ return {title:t,fam:famOf(t,[]),score:1.5}; })); }); },
+      function(){
+        return Promise.all([fetchPopular(),fetchRandomBatch()]).then(function(rs){
+          var cands=rs[0].map(function(t){ return {title:t,fam:famOf(t,[]),score:1.5}; })
+            .concat(rs[1].map(function(c){ return {title:c.title,fam:c.fam,score:1}; }));
+          return rankPick(cands);
+        });
+      },
       function(){ return fetchRandomBatch().then(function(cs){ return rankPick(cs.map(function(c){ return {title:c.title,fam:c.fam,score:1}; })); }); }
     ];
   } else {
@@ -724,7 +773,7 @@ function randomUnseen(n){
 }
 /* Pick + build with automatic retries, so a bad pick (list, disambiguation, thin page) never shows an error. */
 function pickAndBuild(surprise,tries){
-  return (surprise?randomUnseen():pickNextTitle()).then(buildArticle).catch(function(){
+  return (surprise?randomUnseen():pickNextTitle()).then(function(t){ return buildArticle(t,true); }).catch(function(){
     if(tries>0) return new Promise(function(r){ setTimeout(r,350); }).then(function(){ return pickAndBuild(surprise,tries-1); });
     throw new Error('pick');
   });
@@ -760,9 +809,7 @@ function render(art){
   var fi=state.recentFams.indexOf(fam); if(fi>-1) state.recentFams.splice(fi,1);
   state.recentFams.push(fam);
   while(state.recentFams.length>10) state.recentFams.shift();
-  var termsNow=art._terms||(art._terms=extractTerms(art));
-  termsNow.forEach(function(t){ state.recentTerms.push(t); });
-  while(state.recentTerms.length>24) state.recentTerms.shift();
+  observeBlocks(art);
   updateStar();
   hideLoading();
   try{ localStorage.setItem('ws_cur',art.title); }catch(e){}
@@ -815,6 +862,7 @@ function fillQueue(){
         failStreak=0;
         if(!queued(a.title)&&!state.seen[a.title]&&!state.stack.some(function(x){ return x.title===a.title; })){
           state.queue.push(a);
+          markSeen(a.title); /* reserve it: queued articles must not be picked again by a parallel chain */
           if(a.hero){ var im=new Image(); im.src=a.hero; }
         }
       }).catch(function(){ if(chains[cid]){ failStreak++; lastFail=Date.now(); } }).then(function(){
