@@ -8,13 +8,26 @@
 <link rel="icon" href="favicon.ico" sizes="any">
 <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
-<meta name="theme-color" content="#0f1115">
+<meta name="theme-color" content="#0f1115" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#f4f5f7" media="(prefers-color-scheme: light)">
+<meta name="color-scheme" content="dark light">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="description" content="A Wikipedia reader that learns what you like. Swipe through articles.">
 <style>
-  :root { --bg:#0f1115; --card:#171a21; --ink:#e8eaf0; --dim:#9aa0ad; --accent:#f4b942; }
+  :root { color-scheme:dark light;
+    --bg:#0f1115; --card:#171a21; --ink:#e8eaf0; --dim:#9aa0ad; --accent:#f4b942;
+    --line:#262b36; --line2:#242936; --press:#1c212b; --panelbg:#0b0c0f; --toastbg:#232936; --toastink:#e8eaf0; --spin:#2a2f3a;
+    --rail:#fff; --rsh1:rgba(0,0,0,.85); --rsh2:rgba(0,0,0,.55);
+    --scrim:rgba(8,10,14,.72); --box1:#1f2530; --box2:#161a22; --boxink:#fff; --boxdim:#aab2c0; --boxrow:#8e97a8; --boxarrow:#6d7686;
+    --demo:rgba(255,255,255,.05); --demoline:rgba(255,255,255,.08); --boxshadow:rgba(0,0,0,.65); --onaccent:#14161b; }
+  @media (prefers-color-scheme: light) { :root {
+    --bg:#f4f5f7; --card:#ffffff; --ink:#1b1f27; --dim:#5d6574; --accent:#d98e0b;
+    --line:#dfe3ea; --line2:#e6e9ef; --press:#eef0f4; --panelbg:#fafafc; --toastbg:#1b1f27; --toastink:#ffffff; --spin:#dfe3ea;
+    --rail:#1b1f27; --rsh1:rgba(255,255,255,.95); --rsh2:rgba(255,255,255,.7);
+    --scrim:rgba(235,238,243,.72); --box1:#ffffff; --box2:#f1f3f7; --boxink:#1b1f27; --boxdim:#566070; --boxrow:#6a7384; --boxarrow:#9aa3b2;
+    --demo:rgba(0,0,0,.04); --demoline:rgba(0,0,0,.09); --boxshadow:rgba(30,40,60,.25); --onaccent:#ffffff; } }
   * { box-sizing:border-box; }
   html,body { margin:0; padding:0; background:var(--bg); color:var(--ink);
     font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif; height:100%; overscroll-behavior:none; }
@@ -22,12 +35,13 @@
     padding-top:calc(10px + env(safe-area-inset-top)); }
   header .brand { font-weight:700; font-size:18px; letter-spacing:.3px; flex:1; }
   header .brand span { color:var(--accent); }
-  .iconbtn { background:var(--card); border:1px solid #262b36; color:var(--ink);
+  .iconbtn { background:var(--card); border:1px solid var(--line); color:var(--ink);
     border-radius:10px; padding:8px 12px; font-size:16px; cursor:pointer; line-height:1; }
   .iconbtn:active { transform:scale(.95); }
   #star.on { color:var(--accent); border-color:var(--accent); }
   #installBtn { display:none; font-size:13px; padding:8px 10px; }
   #stage { position:fixed; inset:0; }
+  #statusFill { position:fixed; top:0; left:0; right:0; height:env(safe-area-inset-top); background:var(--card); z-index:12; pointer-events:none; }
   #card { position:absolute; inset:0; margin:0 auto; max-width:760px;
     background:var(--card); border:0; border-radius:0;
     overflow:hidden; touch-action:pan-y; user-select:none; will-change:transform; }
@@ -44,40 +58,67 @@
   #aBody blockquote { margin:0 0 12px 12px; padding-left:12px; border-left:3px solid var(--accent); color:var(--dim); }
   #loading { position:absolute; inset:0; display:flex; align-items:center; justify-content:center;
     background:var(--card); z-index:5; flex-direction:column; gap:12px; color:var(--dim); }
-  .spin { width:34px; height:34px; border:3px solid #2a2f3a; border-top-color:var(--accent);
+  .spin { width:34px; height:34px; border:3px solid var(--spin); border-top-color:var(--accent);
     border-radius:50%; animation:sp 0.8s linear infinite; }
   @keyframes sp { to { transform:rotate(360deg); } }
-  #hint { position:absolute; left:0; right:0; bottom:10px; text-align:center; color:var(--dim);
-    font-size:12px; pointer-events:none; z-index:4; }
   nav { display:flex; gap:10px; justify-content:center; padding:10px 14px;
     padding-bottom:calc(10px + env(safe-area-inset-bottom));
     position:fixed; left:0; right:0; bottom:0; background:var(--bg); z-index:10; }
   nav .iconbtn { flex:1; max-width:200px; font-size:14px; padding:12px; }
-  #bmPanel { position:fixed; inset:0; background:rgba(10,11,14,.96); z-index:20; display:none;
+  #bmPanel, #hPanel { position:fixed; inset:0; background:var(--panelbg); z-index:20; display:none;
     flex-direction:column; padding:16px; padding-top:calc(16px + env(safe-area-inset-top)); }
-  #bmPanel.open { display:flex; }
-  #bmPanel h2 { margin:0 0 12px; font-size:18px; display:flex; justify-content:space-between; align-items:center; }
-  #bmList { overflow-y:auto; flex:1; }
-  .bmItem { padding:12px 10px; border-bottom:1px solid #242936; cursor:pointer; font-size:15px; }
-  .bmItem:active { background:#1c212b; }
+  #bmPanel.open, #hPanel.open { display:flex; }
+  #bmPanel h2, #hPanel h2 { margin:0 0 12px; font-size:18px; display:flex; justify-content:space-between; align-items:center; }
+  #bmList, #hList { overflow-y:auto; flex:1; }
+  .bmItem { padding:12px 10px; border-bottom:1px solid var(--line2); cursor:pointer; font-size:15px; }
+  .bmItem:active { background:var(--press); }
   .bmEmpty { color:var(--dim); padding:20px 4px; }
   #toast { position:fixed; left:50%; bottom:84px; transform:translateX(-50%);
-    background:#232936; color:var(--ink); padding:8px 14px; border-radius:20px; font-size:13px;
+    background:var(--toastbg); color:var(--toastink); padding:8px 14px; border-radius:20px; font-size:13px;
     opacity:0; transition:opacity .3s; pointer-events:none; z-index:30; }
 
   #rail { position:fixed; right:10px; top:50%; transform:translateY(-50%); z-index:15; display:flex; flex-direction:column; gap:18px; align-items:center; }
-  .rbtn { background:none; border:0; color:#fff; width:48px; height:48px; border-radius:50%; font-size:30px; line-height:1; cursor:pointer;
+  .rbtn { background:none; border:0; color:var(--rail); width:48px; height:48px; border-radius:50%; font-size:30px; line-height:1; cursor:pointer;
     display:flex; align-items:center; justify-content:center; padding:0;
-    filter:drop-shadow(0 2px 3px rgba(0,0,0,.85)) drop-shadow(0 0 8px rgba(0,0,0,.55)); text-shadow:0 2px 4px rgba(0,0,0,.8); -webkit-tap-highlight-color:transparent; }
+    filter:drop-shadow(0 2px 3px var(--rsh1)) drop-shadow(0 0 8px var(--rsh2)); -webkit-tap-highlight-color:transparent; }
   .rbtn:active { transform:scale(.88); }
+  .rbtn svg { width:30px; height:30px; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; }
+  #star.on svg { fill:currentColor; }
   .rbtn span { display:block; font-size:11px; font-weight:600; margin-top:-2px; }
   #star.on { color:var(--accent); }
   #installBtn { display:none; }
-  #hint { position:fixed; left:0; right:0; bottom:calc(10px + env(safe-area-inset-bottom)); text-align:center; color:#fff; font-size:12px; pointer-events:none; z-index:4; text-shadow:0 1px 3px #000; }
   #toast { bottom:calc(40px + env(safe-area-inset-bottom)); }
+  #welcome { position:fixed; inset:0; z-index:40; display:none; align-items:center; justify-content:center;
+    background:var(--scrim); -webkit-backdrop-filter:blur(6px); backdrop-filter:blur(6px); }
+  #welcome.open { display:flex; }
+  #welcome .box { width:min(300px,calc(100% - 48px)); background:linear-gradient(160deg,var(--box1),var(--box2)); color:var(--boxink);
+    border:1px solid var(--demoline); border-radius:22px; padding:26px 22px 20px; text-align:center;
+    box-shadow:0 18px 50px var(--boxshadow); }
+  #welcome h3 { margin:0 0 4px; font-size:19px; font-weight:700; letter-spacing:.2px; }
+  #welcome p { margin:0; font-size:14px; line-height:1.5; color:var(--boxdim); }
+  #welcome .demo { position:relative; height:64px; margin:18px auto 16px; width:200px; border-radius:32px;
+    background:var(--demo); border:1px solid var(--demoline); }
+  #welcome .demo i { position:absolute; top:50%; margin-top:-9px; font-style:normal; font-size:18px; color:var(--boxarrow); }
+  #welcome .demo .l { left:16px; } #welcome .demo .r { right:16px; }
+  #welcome .dot { position:absolute; top:50%; left:50%; width:28px; height:28px; margin:-14px 0 0 -14px; border-radius:50%;
+    background:var(--accent); box-shadow:0 0 0 6px var(--demoline); animation:wsSwipe 2.4s ease-in-out infinite; }
+  @keyframes wsSwipe { 0%,100%{ transform:translateX(0); } 25%{ transform:translateX(-62px); } 50%{ transform:translateX(0); } 75%{ transform:translateX(62px); } }
+  #welcome .row { display:flex; justify-content:center; gap:10px; font-size:12px; color:var(--boxrow); margin-bottom:18px; }
+  #welcome .row span { display:flex; align-items:center; gap:4px; }
+  #welcome .mi { width:15px; height:15px; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; }
+  #welcome button { border:0; border-radius:12px; padding:11px 0; width:100%; background:var(--accent); color:var(--onaccent);
+    font-size:15px; font-weight:700; cursor:pointer; }
 </style>
 </head>
 <body>
+<div id="welcome"><div class="box">
+  <h3>Swipe to read</h3>
+  <p>Swipe left for the next article, right to go back.</p>
+  <div class="demo"><i class="l">&#8249;</i><i class="r">&#8250;</i><div class="dot"></div></div>
+  <div class="row"><span><svg class="mi" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12a1 1 0 0 1 1 1v17l-7-4.5L5 21V4a1 1 0 0 1 1-1z"/></svg> save</span><span><svg class="mi" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h6a1 1 0 0 1 1 1v15l-4-3-4 3V5a1 1 0 0 1 1-1z"/><path d="M14.5 7h6.5M14.5 12h6.5M14.5 17h6.5"/></svg> saved</span><span><svg class="mi" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 12a8.5 8.5 0 1 0 2.6-6.1"/><path d="M3 4.5v4.5h4.5"/><path d="M12 7.5V12l3 2"/></svg> history</span></div>
+  <button id="welcomeOk" type="button">Got it</button>
+</div></div>
+<div id="statusFill"></div>
 <div id="stage">
   <div id="card">
     <div id="articleScroll">
@@ -89,14 +130,17 @@
     <div id="loading"><div class="spin"></div><div>Finding an article...</div></div>
   </div>
 </div>
-<div id="hint">swipe left for next &middot; right for back</div>
 <div id="rail">
-  <button id="star" class="rbtn" type="button" title="Bookmark this article" aria-label="Bookmark">&#9734;</button>
-  <button id="bmBtn" class="rbtn" type="button" title="Bookmarks" aria-label="Bookmarks list">&#9776;</button>
-  <button id="randBtn" class="rbtn" type="button" title="Surprise me" aria-label="Random article">&#8646;</button>
-  <button id="installBtn" class="rbtn" type="button" title="Install app" aria-label="Install app">&#11015;</button>
+  <button id="star" class="rbtn" type="button" title="Save this article" aria-label="Save"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12a1 1 0 0 1 1 1v17l-7-4.5L5 21V4a1 1 0 0 1 1-1z"/></svg></button>
+  <button id="bmBtn" class="rbtn" type="button" title="Saved articles" aria-label="Saved articles"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h6a1 1 0 0 1 1 1v15l-4-3-4 3V5a1 1 0 0 1 1-1z"/><path d="M14.5 7h6.5M14.5 12h6.5M14.5 17h6.5"/></svg></button>
+  <button id="hisBtn" class="rbtn" type="button" title="History" aria-label="History"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 12a8.5 8.5 0 1 0 2.6-6.1"/><path d="M3 4.5v4.5h4.5"/><path d="M12 7.5V12l3 2"/></svg></button>
+  <button id="installBtn" class="rbtn" type="button" title="Install app" aria-label="Install app"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5v12"/><path d="M7 11l5 5 5-5"/><path d="M5 20.5h14"/></svg></button>
 </div>
-<div id="bmPanel">
+<div id="hPanel" class="panel">
+  <h2>History <button id="hClose" class="iconbtn" type="button">&#10005;</button></h2>
+  <div id="hList"></div>
+</div>
+<div id="bmPanel" class="panel">
   <h2>Bookmarks <button id="bmClose" class="iconbtn" type="button">&#10005;</button></h2>
   <div id="bmList"></div>
 </div>
@@ -107,14 +151,25 @@
 var $ = function(id){ return document.getElementById(id); };
 var card=$('card'), scroll=$('articleScroll'), loading=$('loading'),
     aTitle=$('aTitle'), aDesc=$('aDesc'), aHero=$('aHero'), aBody=$('aBody'),
-    star=$('star'), hint=$('hint');
+    star=$('star');
 
-var state={stack:[],idx:-1,profile:{},bookmarks:[],shownAt:0,maxDepth:0,seen:{},prefetch:null,busy:false};
+var state={stack:[],idx:-1,profile:{},bookmarks:[],shownAt:0,maxDepth:0,noScroll:false,activeMs:0,lastTick:0,lastInteract:0,seen:{},seenOrder:[],queue:[],filling:0,busy:false};
 
 /* ---------- cookies ---------- */
 function setCookie(n,v){ document.cookie=n+'='+encodeURIComponent(v)+';path=/;max-age=31536000;SameSite=Lax'; }
 function getCookie(n){ var m=document.cookie.match(new RegExp('(?:^|; )'+n+'=([^;]*)')); return m?decodeURIComponent(m[1]):null; }
+var SEEN_MAX=5000;
+function loadSeen(){
+  try{ var a=JSON.parse(localStorage.getItem('ws_seen')||'[]'); if(Array.isArray(a)){ state.seenOrder=a.slice(-SEEN_MAX); a.forEach(function(t){ state.seen[t]=true; }); } }catch(e){}
+}
+function markSeen(t){
+  if(state.seen[t]) return;
+  state.seen[t]=true; state.seenOrder.push(t);
+  while(state.seenOrder.length>SEEN_MAX){ delete state.seen[state.seenOrder.shift()]; }
+  try{ localStorage.setItem('ws_seen',JSON.stringify(state.seenOrder)); }catch(e){}
+}
 function loadState(){
+  loadSeen();
   try{ state.profile=JSON.parse(getCookie('ws_profile')||'{}')||{}; }catch(e){ state.profile={}; }
   var ls=null,ck=null;
   try{ ls=JSON.parse(localStorage.getItem('ws_bm')||'null'); }catch(e){ ls=null; }
@@ -140,9 +195,34 @@ function fetchRandomTitle(){
   return jget(API+'?action=query&format=json&origin=*&list=random&rnnamespace=0&rnlimit=1')
     .then(function(d){ return d.query.random[0].title; });
 }
+var EPOCH=Date.UTC(2003,0,1);
+function cmUrl(topic,extra){
+  return API+'?action=query&format=json&origin=*&list=categorymembers&cmtitle='+encodeURIComponent('Category:'+topic)+
+    '&cmtype=page%7Csubcat&cmnamespace=0%7C14&cmlimit=500&cmsort=timestamp'+extra;
+}
+/* Sample a random position across the whole category (by date added), not just the first 500 alphabetical. */
 function fetchCategoryMembers(topic){
-  return jget(API+'?action=query&format=json&origin=*&list=categorymembers&cmtitle='+encodeURIComponent('Category:'+topic)+'&cmtype=page&cmnamespace=0&cmlimit=500')
-    .then(function(d){ return (d.query&&d.query.categorymembers||[]).map(function(m){return m.title;}); });
+  var start=new Date(EPOCH+Math.random()*(Date.now()-EPOCH)).toISOString().replace(/\.\d+Z$/,'Z');
+  return jget(cmUrl(topic,'&cmdir=newer&cmstart='+start)).then(function(d){
+    var m=(d.query&&d.query.categorymembers)||[];
+    if(m.length) return m;
+    return jget(cmUrl(topic,'&cmdir=older')).then(function(d2){ return (d2.query&&d2.query.categorymembers)||[]; });
+  });
+}
+/* Walk down into subcategories sometimes, so related categories are reachable too. */
+function pickFromCategory(topic,depth){
+  return fetchCategoryMembers(topic).then(function(members){
+    var pages=[],subs=[];
+    members.forEach(function(m){ if(m.ns===14) subs.push(m.title.replace(/^Category:/,'')); else if(m.ns===0&&okTitle(m.title)) pages.push(m.title); });
+    var fresh=pages.filter(function(t){ return !state.seen[t]; });
+    var goSub=subs.length&&depth<3&&(Math.random()<0.3||!fresh.length);
+    if(goSub) return pickFromCategory(subs[Math.floor(Math.random()*subs.length)],depth+1);
+    if(fresh.length) return fresh[Math.floor(Math.random()*fresh.length)];
+    return null;
+  });
+}
+function okTitle(t){
+  return !/^(List|Lists|Index|Outline|Timeline|Glossary) of /i.test(t) && !/\(disambiguation\)$/i.test(t) && t.indexOf(':')===-1;
 }
 function fetchSummary(title){
   return fetch('https://en.wikipedia.org/api/rest_v1/page/summary/'+encodeURIComponent(title))
@@ -243,18 +323,36 @@ function readDepth(){
   return Math.min(1,(scroll.scrollTop+c)/h);
 }
 scroll.addEventListener('scroll',function(){ if(state.clearing) return; var d=readDepth(); if(d>state.maxDepth) state.maxDepth=d; },{passive:true});
+/* Active reading time: counts only while the page is visible and you touched/scrolled within the last 30 s. */
+var IDLE_MS=30000;
+function noteInteract(){ state.lastInteract=Date.now(); }
+['touchstart','touchmove','mousedown','wheel','keydown','scroll'].forEach(function(ev){ window.addEventListener(ev,noteInteract,{passive:true,capture:true}); });
+function activeTick(now,visible){
+  var delta=state.lastTick?Math.min(1500,now-state.lastTick):0;
+  state.lastTick=now;
+  if(visible&&state.shownAt&&!state.clearing&&(now-state.lastInteract)<IDLE_MS) state.activeMs+=delta;
+}
+setInterval(function(){ activeTick(Date.now(),document.visibilityState==='visible'); },500);
+document.addEventListener('visibilitychange',function(){ state.lastTick=Date.now(); });
+/* If the whole article fits on screen (nothing to scroll) when you leave it, scroll depth says nothing about interest,
+   so it is neutral: depth is taken to equal the time fraction. */
+function checkFit(){
+  if(state.clearing||!state.shownAt) return;
+  if(scroll.scrollHeight<=scroll.clientHeight+4) state.noScroll=true;
+}
 function engagement(art,dt){
   var words=Math.min(art.words||300,1500);
   var expected=Math.max(10,words/WPM*60);
   var timeFrac=Math.min(1,dt/expected);
-  var depth=state.maxDepth||0;
+  var depth=state.noScroll?timeFrac:(state.maxDepth||0);
   return 0.6*timeFrac+0.4*depth;
 }
 function applyDwell(){
   if(!state.shownAt||state.idx<0) return;
+  checkFit();
   var art=state.stack[state.idx];
   if(!art) return;
-  var dt=Math.min(600,(Date.now()-state.shownAt)/1000);
+  var dt=Math.min(600,state.activeMs/1000);
   var hist=loadEng();
   var e=engagement(art,dt);
   if(hist.length<MIN_HISTORY){
@@ -287,11 +385,7 @@ function pickNextTitle(){
       chain=chain.then(function(found){
         if(found) return found;
         var topic=weightedPick(entries);
-        return fetchCategoryMembers(topic).then(function(members){
-          var cand=members.filter(function(t){ return !state.seen[t] && t.indexOf(':')===-1; });
-          if(cand.length) return cand[Math.floor(Math.random()*cand.length)];
-          return null;
-        }).catch(function(){ return null; });
+        return pickFromCategory(topic,0).catch(function(){ return null; });
       });
     }
     return chain.then(function(found){
@@ -301,10 +395,18 @@ function pickNextTitle(){
   }
   return randomUnseen();
 }
-function randomUnseen(){
+function randomUnseen(n){
+  n=n||0;
   return fetchRandomTitle().then(function(t){
-    if(state.seen[t]) return randomUnseen();
+    if((state.seen[t]||!okTitle(t))&&n<8) return randomUnseen(n+1);
     return t;
+  });
+}
+/* Pick + build with automatic retries, so a bad pick (list, disambiguation, thin page) never shows an error. */
+function pickAndBuild(surprise,tries){
+  return (surprise?randomUnseen():pickNextTitle()).then(buildArticle).catch(function(){
+    if(tries>0) return new Promise(function(r){ setTimeout(r,350); }).then(function(){ return pickAndBuild(surprise,tries-1); });
+    throw new Error('pick');
   });
 }
 
@@ -316,9 +418,9 @@ function updateStar(){
   var art=state.stack[state.idx];
   var on=art&&state.bookmarks.indexOf(art.title)!==-1;
   star.className='rbtn'+(on?' on':'');
-  star.innerHTML=on?'&#9733;':'&#9734;';
 }
 function clearView(){
+  checkFit();
   state.clearing=true;
   aTitle.textContent=''; aDesc.textContent=''; aBody.innerHTML='';
   aHero.removeAttribute('src'); aHero.style.display='none'; scroll.scrollTop=0;
@@ -330,34 +432,50 @@ function render(art){
   if(art.hero){ aHero.src=art.hero; aHero.style.display='block'; } else { aHero.style.display='none'; }
   aBody.innerHTML=art.body;
   scroll.scrollTop=0;
-  state.clearing=false; state.shownAt=Date.now(); state.maxDepth=(art.words<120)?1:0;
-  state.seen[art.title]=true;
+  state.clearing=false; state.shownAt=Date.now(); state.activeMs=0; state.noScroll=false; state.lastTick=Date.now(); state.lastInteract=Date.now(); state.maxDepth=0;
+  markSeen(art.title);
   updateStar();
   hideLoading();
-  if(hint.style.display!=='none'&&Object.keys(state.seen).length>2) hint.style.display='none';
 }
-function prefetchNext(){
-  state.prefetch=pickNextTitle().then(function(t){ return buildArticle(t); })
-    .catch(function(){ return null; });
+/* ---------- preload queue: keeps the next ~10 articles ready ---------- */
+var QUEUE_MAX=10, MAX_PARALLEL=1, failStreak=0;
+function queued(t){ return state.queue.some(function(q){ return q.title===t; }); }
+function fillQueue(){
+  while(state.filling<MAX_PARALLEL && state.queue.length+state.filling<QUEUE_MAX){
+    state.filling++;
+    pickAndBuild(false,3).then(function(a){
+      failStreak=0;
+      if(!queued(a.title)&&!state.seen[a.title]&&!state.stack.some(function(x){ return x.title===a.title; })){
+        state.queue.push(a);
+        if(a.hero){ var im=new Image(); im.src=a.hero; }
+      }
+    }).catch(function(){ failStreak++; }).then(function(){
+      state.filling--;
+      setTimeout(fillQueue, failStreak?Math.min(15000,2000*failStreak):600);
+    });
+  }
+}
+function takeQueued(){
+  while(state.queue.length){ var a=state.queue.shift(); if(!state.seen[a.title]) return a; }
+  return null;
 }
 function goNext(surprise){
   if(state.busy) return;
   applyDwell();
   if(!surprise&&state.idx<state.stack.length-1){
-    state.idx++; render(state.stack[state.idx]); prefetchNext(); return;
+    state.idx++; render(state.stack[state.idx]); fillQueue(); return;
+  }
+  var q=surprise?null:takeQueued();
+  if(q){
+    state.stack=state.stack.slice(0,state.idx+1);
+    state.stack.push(q); state.idx++;
+    render(q); fillQueue(); return;
   }
   state.busy=true; showLoading();
-  var job;
-  if(!surprise&&state.prefetch){
-    job=state.prefetch.then(function(a){ if(!a) throw new Error('pf'); return a; }).catch(function(){ return pickNextTitle().then(buildArticle); });
-  } else {
-    job=(surprise?randomUnseen():pickNextTitle()).then(buildArticle);
-  }
-  state.prefetch=null;
-  job.then(function(art){
+  pickAndBuild(!!surprise,4).then(function(art){
     state.stack=state.stack.slice(0,state.idx+1);
     state.stack.push(art); state.idx++;
-    render(art); state.busy=false; prefetchNext();
+    render(art); state.busy=false; fillQueue();
   }).catch(function(){
     state.busy=false; hideLoading(); toast('Could not load that one, try again');
   });
@@ -372,30 +490,44 @@ function goBack(){
 star.addEventListener('click',function(){
   var art=state.stack[state.idx]; if(!art) return;
   var i=state.bookmarks.indexOf(art.title);
-  if(i===-1){ state.bookmarks.unshift(art.title); bump(art.topics,6); toast('Bookmarked'); }
-  else { state.bookmarks.splice(i,1); bump(art.topics,-6); toast('Removed bookmark'); }
+  if(i===-1){ state.bookmarks.unshift(art.title); bump(art.topics,6); toast('Saved'); }
+  else { state.bookmarks.splice(i,1); bump(art.topics,-6); toast('Removed from saved'); }
   saveBookmarks(); saveProfile(); updateStar();
 });
-$('bmBtn').addEventListener('click',function(){
-  var list=$('bmList'); list.innerHTML='';
-  if(!state.bookmarks.length){ list.innerHTML='<div class="bmEmpty">No bookmarks yet. Tap the star on an article to save it.</div>'; }
-  state.bookmarks.forEach(function(t){
+function openTitle(t,panel){
+  $(panel).className='panel';
+  if(state.busy) return;
+  applyDwell(); state.busy=true; showLoading();
+  buildArticle(t).then(function(art){
+    state.stack=state.stack.slice(0,state.idx+1);
+    state.stack.push(art); state.idx++;
+    render(art); state.busy=false;
+  }).catch(function(){ state.busy=false; hideLoading(); toast('Could not load that article'); });
+}
+function fillList(list,panel,titles,emptyMsg,limit){
+  list.innerHTML='';
+  if(!titles.length){ list.innerHTML='<div class="bmEmpty">'+emptyMsg+'</div>'; }
+  titles.slice(0,limit).forEach(function(t){
     var d=document.createElement('div'); d.className='bmItem'; d.textContent=t;
-    d.addEventListener('click',function(){
-      $('bmPanel').className='';
-      if(state.busy) return;
-      applyDwell(); state.busy=true; showLoading();
-      buildArticle(t).then(function(art){
-        state.stack=state.stack.slice(0,state.idx+1);
-        state.stack.push(art); state.idx++;
-        render(art); state.busy=false;
-      }).catch(function(){ state.busy=false; hideLoading(); toast('Could not load that article'); });
-    });
+    d.addEventListener('click',function(){ openTitle(t,panel); });
     list.appendChild(d);
   });
-  $('bmPanel').className='open';
+  if(titles.length>limit){
+    var more=document.createElement('div'); more.className='bmItem'; more.style.color='var(--dim)'; more.textContent='Show more ('+(titles.length-limit)+' older)';
+    more.addEventListener('click',function(){ fillList(list,panel,titles,emptyMsg,limit+300); });
+    list.appendChild(more);
+  }
+}
+$('bmBtn').addEventListener('click',function(){
+  fillList($('bmList'),'bmPanel',state.bookmarks,'No saved articles yet. Tap the bookmark on an article to save it.',300);
+  $('bmPanel').className='panel open';
 });
-$('bmClose').addEventListener('click',function(){ $('bmPanel').className=''; });
+$('hisBtn').addEventListener('click',function(){
+  fillList($('hList'),'hPanel',state.seenOrder.slice().reverse(),'Nothing viewed yet.',300);
+  $('hPanel').className='panel open';
+});
+$('hClose').addEventListener('click',function(){ $('hPanel').className='panel'; });
+$('bmClose').addEventListener('click',function(){ $('bmPanel').className='panel'; });
 
 /* ---------- swipe ---------- */
 var sx=0,sy=0,dx=0,drag=false,lock=null;
@@ -427,7 +559,6 @@ card.addEventListener('touchcancel',dragEnd);
 card.addEventListener('mousedown',function(e){ dragStart(e.clientX,e.clientY); });
 window.addEventListener('mousemove',function(e){ dragMove(e.clientX,e.clientY,null); });
 window.addEventListener('mouseup',dragEnd);
-$('randBtn').addEventListener('click',function(){ goNext(true); });
 document.addEventListener('keydown',function(e){
   if(e.key==='ArrowRight') goNext(false);
   if(e.key==='ArrowLeft') goBack();
@@ -446,12 +577,20 @@ $('installBtn').addEventListener('click',function(){
 
 /* ---------- init ---------- */
 loadState();
+(function(){
+  var seenWelcome=false; try{ seenWelcome=localStorage.getItem('ws_welcomed')==='1'; }catch(e){}
+  var hasState=getCookie('ws_profile')!==null||state.bookmarks.length>0||state.seenOrder.length>0;
+  if(!seenWelcome&&!hasState){ $('welcome').className='open'; }
+  var closeW=function(){ $('welcome').className=''; try{ localStorage.setItem('ws_welcomed','1'); }catch(e){} };
+  $('welcomeOk').addEventListener('click',closeW);
+  $('welcome').addEventListener('click',function(e){ if(e.target===$('welcome')) closeW(); });
+})();
 showLoading();
-pickNextTitle().then(buildArticle).then(function(art){
-  state.stack=[art]; state.idx=0; render(art); prefetchNext();
+pickAndBuild(false,4).then(function(art){
+  state.stack=[art]; state.idx=0; render(art); fillQueue();
 }).catch(function(){
   fetchRandomTitle().then(buildArticle).then(function(art){
-    state.stack=[art]; state.idx=0; render(art); prefetchNext();
+    state.stack=[art]; state.idx=0; render(art); fillQueue();
   }).catch(function(){ hideLoading(); toast('Could not reach Wikipedia'); });
 });
 })();
