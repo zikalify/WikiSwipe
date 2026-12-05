@@ -192,14 +192,14 @@ var card=$('card'), scroll=$('articleScroll'), loading=$('loading'),
     aTitle=$('aTitle'), aDesc=$('aDesc'), aHero=$('aHero'), aBody=$('aBody'),
     star=$('star');
 
-var state={stack:[],idx:-1,profile:{},profileTs:{},terms:{},termsTs:{},famScores:{},famTs:{},recentCats:[],recentFams:[],bookmarks:[],shownAt:0,maxDepth:0,noScroll:false,activeMs:0,lastTick:0,lastInteract:0,noDepthUntil:0,restoring:false,seen:{},seenOrder:[],queue:[],filling:0,busy:false};
+var state={stack:[],idx:-1,profile:{},profileTs:{},terms:{},termsTs:{},famScores:{},famTs:{},recentCats:[],recentFams:[],recentTerms:[],recentQueries:[],bookmarks:[],shownAt:0,maxDepth:0,noScroll:false,activeMs:0,lastTick:0,lastInteract:0,noDepthUntil:0,restoring:false,seen:{},seenOrder:[],queue:[],filling:0,busy:false};
 /* ---------- recommendation tuning (all knobs in one place) ---------- */
 var DECAY_CAT_DAYS=7;    /* genre-level categories: slow fade */
 var DECAY_TERM_DAYS=1;   /* trend-like keywords and names: fast fade */
 var DECAY_FAM_DAYS=7;    /* topic families (genre level): slow fade */
 var EXPLORE_RATE=0.17;   /* share of picks drawn from outside top interests */
 var FAM_SUPPRESS=-3;     /* family score at or below this: family excluded everywhere */
-var FAM_CAP=3;           /* max articles of one family within the last 10 shown */
+var FAM_CAP=2;           /* max articles of one family within the last 10 shown */
 var TERM_BUMP=0.5;       /* keyword bump size relative to the category bump */
 var CAT_MAX=40, TERM_MAX=50, FAM_MAX=12;
 
@@ -225,6 +225,13 @@ function loadState(){
   }catch(e){ state.profile={}; state.profileTs={}; }
   /* migrate millisecond timestamps from the previous release to day numbers */
   [state.profileTs,state.termsTs,state.famTs].forEach(function(m){ Object.keys(m).forEach(function(k){ if(m[k]>1000000) m[k]=Math.round(m[k]/864e5); }); });
+  /* migrate URL-style underscore titles (from the popular feed) to display titles */
+  var fixU=function(t){ return t.replace(/_/g,' '); };
+  if(state.seenOrder.some(function(t){ return t.indexOf('_')>-1; })){
+    state.seenOrder=state.seenOrder.map(fixU);
+    state.seen={}; state.seenOrder.forEach(function(t){ state.seen[t]=true; });
+    try{ localStorage.setItem('ws_seen',JSON.stringify(state.seenOrder)); }catch(e){}
+  }
   /* drop structural mega-categories from profiles saved before they were filtered */
   Object.keys(state.profile).forEach(function(k){ if(CAT_BAD.test(k)){ delete state.profile[k]; delete state.profileTs[k]; } });
   decayProfile();
@@ -233,7 +240,7 @@ function loadState(){
   try{ ck=JSON.parse(getCookie('ws_bm')||'[]')||[]; }catch(e){ ck=[]; }
   var merged=(ls||[]).slice();
   ck.forEach(function(t){ if(merged.indexOf(t)===-1) merged.push(t); });
-  state.bookmarks=merged;
+  state.bookmarks=merged.map(function(t){ return t.replace(/_/g,' '); });
   if(ck.length||ls===null){ try{ localStorage.setItem('ws_bm',JSON.stringify(merged)); if(ck.length) document.cookie='ws_bm=;path=/;max-age=0;SameSite=Lax'; }catch(e){} }
 }
 /* Recency: scores decay toward zero per kind (see tuning block). Old interests and dislikes fade
@@ -290,18 +297,26 @@ function fetchRandomTitle(){
   return jget(API+'?action=query&format=json&origin=*&list=random&rnnamespace=0&rnlimit=1')
     .then(function(d){ return d.query.random[0].title; });
 }
-var EPOCH=Date.UTC(2003,0,1);
 function cmUrl(topic,extra){
   return API+'?action=query&format=json&origin=*&list=categorymembers&cmtitle='+encodeURIComponent('Category:'+topic)+
-    '&cmtype=page%7Csubcat&cmnamespace=0%7C14&cmlimit=500&cmsort=timestamp'+extra;
+    '&cmtype=page%7Csubcat&cmnamespace=0%7C14&cmlimit=500'+extra;
 }
-/* Sample a random position across the whole category (by date added), not just the first 500 alphabetical. */
+/* Sample uniformly over members: the default sort order returns a whole small category in one page,
+   so a uniform pick from it is a uniform pick over members. Big categories (500+ members) merge in a
+   random timestamp window for historical variety. Timestamp order alone is never used: bots mass-add
+   one genre in bursts, so uniform-over-time windows over-serve whatever was flooded in. */
+var CAT_EPOCH=Date.UTC(2003,0,1);
 function fetchCategoryMembers(topic){
-  var start=new Date(EPOCH+Math.random()*(Date.now()-EPOCH)).toISOString().replace(/\.\d+Z$/,'Z');
-  return jget(cmUrl(topic,'&cmdir=newer&cmstart='+start)).then(function(d){
+  return jget(cmUrl(topic,'')).then(function(d){
     var m=(d.query&&d.query.categorymembers)||[];
-    if(m.length) return m;
-    return jget(cmUrl(topic,'&cmdir=older')).then(function(d2){ return (d2.query&&d2.query.categorymembers)||[]; });
+    if(m.length<500) return m;
+    var start=new Date(CAT_EPOCH+Math.random()*(Date.now()-CAT_EPOCH)).toISOString().replace(/\.\d+Z$/,'Z');
+    return jget(cmUrl(topic,'&cmsort=timestamp&cmdir=newer&cmstart='+start)).then(function(d2){
+      var m2=(d2.query&&d2.query.categorymembers)||[];
+      var seenK={}, out=[];
+      m.concat(m2).forEach(function(x){ if(!seenK[x.title]){ seenK[x.title]=1; out.push(x); } });
+      return out;
+    },function(){ return m; });
   });
 }
 /* Walk down into subcategories sometimes, so related categories are reachable too. */
@@ -350,6 +365,7 @@ var FAM_RULES=[
   ['species',/moths|butterfl|beetles|species|genera|plants|fungi|birds/i],
   ['transport',/railway|stations|roads|highways|airlines|aircraft|ships/i],
   ['sports',/players|athletes|olympics|championships|league|tennis|basketball|baseball/i],
+  ['literature',/novel|literature|poet|writer|author/i],
   ['biography',/\d{4} births|\d{4} deaths|living people/i]
 ];
 function famOf(title,cats){
@@ -456,7 +472,21 @@ function extractReader(html){
   return out.join('');
 }
 
+/* The mobile-html lead sometimes repeats the Wikidata short description as its first paragraph;
+   the reader already shows that line under the title, so drop the duplicate. */
+function stripDupDesc(body,desc){
+  if(!desc) return body;
+  var i=body.indexOf('<p');
+  if(i<0||i>600) return body;
+  var m=body.slice(i).match(/^<p[^>]*>([\s\S]*?)<\/p>/);
+  if(!m) return body;
+  var norm=function(s){ return s.replace(/<[^>]*>/g,'').replace(/&amp;/g,'&').replace(/&#0?39;|&apos;/g,"'").replace(/&quot;/g,'"').replace(/&nbsp;/g,' ').replace(/\s+/g,' ').trim(); };
+  var t=norm(m[1]), d=norm(desc);
+  if(t===d||(d.length>15&&t.indexOf(d)===0)) return body.slice(0,i)+body.slice(i+m[0].length);
+  return body;
+}
 function buildArticle(title){
+  title=String(title).replace(/_/g,' ');
   return Promise.all([fetchSummary(title).catch(function(){return null;}),
                       fetchHtml(title).catch(function(){return null;}),
                       fetchCategories(title).catch(function(){return [];})])
@@ -465,10 +495,12 @@ function buildArticle(title){
     if(sum&&sum.type==='disambiguation') throw new Error('dab');
     if(!html) throw new Error('nohtml');
     var body=extractReader(html);
+    var desc=(sum&&sum.description)||'';
+    body=stripDupDesc(body,desc);
     if(body.replace(/<[^>]+>/g,'').trim().length<300) throw new Error('thin');
     return {
       title:title,
-      desc:(sum&&sum.description)||'',
+      desc:desc,
       hero:(sum&&sum.thumbnail&&sum.thumbnail.source)||'',
       body:body,
       words:(body.replace(/<[^>]*>/g,' ').trim().split(/\s+/).filter(Boolean).length),
@@ -587,6 +619,7 @@ function famAtCap(fam){
   return c>=FAM_CAP;
 }
 function rankPick(cands){
+  cands.forEach(function(c){ if(c.title) c.title=c.title.replace(/_/g,' '); });
   var ok=cands.filter(function(c){
     return c.title&&okTitle(c.title)&&!state.seen[c.title]&&!famSuppressed(c.fam)&&!famAtCap(c.fam);
   });
@@ -610,20 +643,31 @@ function fetchPopular(){
   var y=d.getUTCFullYear(), m=('0'+(d.getUTCMonth()+1)).slice(-2), dd=('0'+d.getUTCDate()).slice(-2);
   return jget('https://en.wikipedia.org/api/rest_v1/feed/featured/'+y+'/'+m+'/'+dd)
     .then(function(f){
-      var t=((f.mostread&&f.mostread.articles)||[]).map(function(a){ return a.title; }).filter(okTitle);
+      var t=((f.mostread&&f.mostread.articles)||[]).map(function(a){ return (a.title||'').replace(/_/g,' '); }).filter(okTitle);
       if(t.length) popCache={at:Date.now(),titles:t};
       return popCache.titles;
     },function(){ return popCache.titles; });
 }
 /* Keyword pool: full-text search on the top learned terms, with result categories for family rules. */
 function searchByTerms(){
-  var entries=Object.keys(state.terms).map(function(k){return [k,state.terms[k]];}).filter(function(e){return e[1]>0;});
+  /* terms cool down within the session like categories: each recently shown article that carried
+     the term halves its weight, so one reinforced keyword cannot walk a whole search-result cluster */
+  var entries=Object.keys(state.terms).map(function(k){return [k,state.terms[k]];}).filter(function(e){return e[1]>0;})
+    .map(function(e){ var c=0; state.recentTerms.forEach(function(t){ if(t===e[0]) c++; }); return c?[e[0],Math.round(e[1]*Math.pow(0.5,c)*100)/100]:e; })
+    .filter(function(e){ return e[1]>0.2; });
   if(!entries.length) return Promise.resolve([]);
-  var pool=entries.slice(), picked=[];
-  for(var i=0;i<3&&pool.length;i++){
-    var t=weightedPick(pool); picked.push(t);
-    pool=pool.filter(function(e){ return e[0]!==t; });
+  var picked=[];
+  for(var tries=0;tries<2;tries++){
+    var pool=entries.slice(); picked=[];
+    for(var i=0;i<3&&pool.length;i++){
+      var t=weightedPick(pool); picked.push(t);
+      pool=pool.filter(function(e){ return e[0]!==t; });
+    }
+    if(state.recentQueries.indexOf(picked.join(' '))===-1) break;
+    if(tries===1) return Promise.resolve([]); /* same query as recently run: skip rather than walk the same cluster */
   }
+  state.recentQueries.push(picked.join(' '));
+  while(state.recentQueries.length>3) state.recentQueries.shift();
   return jget(API+'?action=query&format=json&origin=*&generator=search&gsrnamespace=0&gsrlimit=15&prop=categories&cllimit=50&clnamespace=14&gsrsearch='+encodeURIComponent(picked.join(' ')))
     .then(function(d){
       var pages=Object.keys((d.query&&d.query.pages)||{}).map(function(k){ return d.query.pages[k]; });
@@ -715,6 +759,9 @@ function render(art){
   var fi=state.recentFams.indexOf(fam); if(fi>-1) state.recentFams.splice(fi,1);
   state.recentFams.push(fam);
   while(state.recentFams.length>10) state.recentFams.shift();
+  var termsNow=art._terms||(art._terms=extractTerms(art));
+  termsNow.forEach(function(t){ state.recentTerms.push(t); });
+  while(state.recentTerms.length>24) state.recentTerms.shift();
   updateStar();
   hideLoading();
   try{ localStorage.setItem('ws_cur',art.title); }catch(e){}
