@@ -65,12 +65,14 @@
     padding-bottom:calc(10px + env(safe-area-inset-bottom));
     position:fixed; left:0; right:0; bottom:0; background:var(--bg); z-index:10; }
   nav .iconbtn { flex:1; max-width:200px; font-size:14px; padding:12px; }
-  #bmPanel, #hPanel { position:fixed; inset:0; background:var(--panelbg); z-index:20; display:none;
+  #bmPanel, #hPanel, #shPanel { position:fixed; inset:0; background:var(--panelbg); z-index:20; display:none;
     flex-direction:column; padding:16px; padding-top:calc(16px + env(safe-area-inset-top)); }
-  #bmPanel.open, #hPanel.open { display:flex; }
-  #bmPanel h2, #hPanel h2 { margin:0 0 12px; font-size:18px; display:flex; justify-content:space-between; align-items:center; }
+  #bmPanel.open, #hPanel.open, #shPanel.open { display:flex; }
+  #bmPanel h2, #hPanel h2, #shPanel h2 { margin:0 0 12px; font-size:18px; display:flex; justify-content:space-between; align-items:center; }
   #bmList, #hList { overflow-y:auto; flex:1; }
   .bmItem { padding:12px 10px; border-bottom:1px solid var(--line2); cursor:pointer; font-size:15px; }
+  #shPanel a.bmItem { display:block; color:var(--ink); text-decoration:none; }
+  #shUrl { color:var(--dim); font-size:13px; word-break:break-all; padding:0 10px 10px; }
   .bmItem:active { background:var(--press); }
   .bmEmpty { color:var(--dim); padding:20px 4px; }
   #toast { position:fixed; left:50%; bottom:84px; transform:translateX(-50%);
@@ -87,6 +89,11 @@
   .rbtn span { display:block; font-size:11px; font-weight:600; margin-top:-2px; }
   #star.on { color:var(--accent); }
   #installBtn { display:none; }
+  #lb { position:fixed; inset:0; z-index:50; background:rgba(0,0,0,1); display:none; overflow:hidden; touch-action:none; user-select:none; -webkit-user-select:none; }
+  #lb.open { display:block; }
+  #lbImg { position:absolute; left:0; top:0; width:100%; height:100%; object-fit:contain; transform-origin:50% 50%; will-change:transform; -webkit-user-drag:none; pointer-events:none; }
+  #lbClose { position:absolute; top:calc(12px + env(safe-area-inset-top)); right:14px; width:42px; height:42px; border-radius:50%; border:0; background:rgba(255,255,255,.16); color:#fff; font-size:20px; z-index:2; cursor:pointer; }
+  #aBody img, #aHero { cursor:zoom-in; }
   #toast { bottom:calc(40px + env(safe-area-inset-bottom)); }
   #welcome { position:fixed; inset:0; z-index:40; display:none; align-items:center; justify-content:center;
     background:var(--scrim); -webkit-backdrop-filter:blur(6px); backdrop-filter:blur(6px); }
@@ -134,6 +141,7 @@
   <button id="star" class="rbtn" type="button" title="Save this article" aria-label="Save"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12a1 1 0 0 1 1 1v17l-7-4.5L5 21V4a1 1 0 0 1 1-1z"/></svg></button>
   <button id="bmBtn" class="rbtn" type="button" title="Saved articles" aria-label="Saved articles"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h6a1 1 0 0 1 1 1v15l-4-3-4 3V5a1 1 0 0 1 1-1z"/><path d="M14.5 7h6.5M14.5 12h6.5M14.5 17h6.5"/></svg></button>
   <button id="hisBtn" class="rbtn" type="button" title="History" aria-label="History"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 12a8.5 8.5 0 1 0 2.6-6.1"/><path d="M3 4.5v4.5h4.5"/><path d="M12 7.5V12l3 2"/></svg></button>
+  <button id="shareBtn" class="rbtn" type="button" title="Share" aria-label="Share"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="18" cy="5" r="2.6"/><circle cx="6" cy="12" r="2.6"/><circle cx="18" cy="19" r="2.6"/><path d="M8.3 10.8l7.4-4.4M8.3 13.2l7.4 4.4"/></svg></button>
   <button id="installBtn" class="rbtn" type="button" title="Install app" aria-label="Install app"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5v12"/><path d="M7 11l5 5 5-5"/><path d="M5 20.5h14"/></svg></button>
 </div>
 <div id="hPanel" class="panel">
@@ -144,6 +152,12 @@
   <h2>Bookmarks <button id="bmClose" class="iconbtn" type="button">&#10005;</button></h2>
   <div id="bmList"></div>
 </div>
+<div id="shPanel" class="panel">
+  <h2>Share <button id="shClose" class="iconbtn" type="button">&#10005;</button></h2>
+  <div id="shUrl"></div>
+  <div id="shList"></div>
+</div>
+<div id="lb"><img id="lbImg" alt=""><button id="lbClose" type="button" aria-label="Close">&#10005;</button></div>
 <div id="toast"></div>
 <script>
 (function(){
@@ -190,7 +204,12 @@ function saveBookmarks(){ try{ localStorage.setItem('ws_bm',JSON.stringify(state
 
 /* ---------- wikipedia api ---------- */
 var API='https://en.wikipedia.org/w/api.php';
-function jget(url){ return fetch(url).then(function(r){ if(!r.ok) throw new Error('http '+r.status); return r.json(); }); }
+function tfetch(url){
+  if(!window.AbortController) return fetch(url);
+  var c=new AbortController(), t=setTimeout(function(){ c.abort(); },15000);
+  return fetch(url,{signal:c.signal}).then(function(r){ clearTimeout(t); return r; },function(e){ clearTimeout(t); throw e; });
+}
+function jget(url){ return tfetch(url).then(function(r){ if(!r.ok) throw new Error('http '+r.status); return r.json(); }); }
 function fetchRandomTitle(){
   return jget(API+'?action=query&format=json&origin=*&list=random&rnnamespace=0&rnlimit=1')
     .then(function(d){ return d.query.random[0].title; });
@@ -225,11 +244,11 @@ function okTitle(t){
   return !/^(List|Lists|Index|Outline|Timeline|Glossary) of /i.test(t) && !/\(disambiguation\)$/i.test(t) && t.indexOf(':')===-1;
 }
 function fetchSummary(title){
-  return fetch('https://en.wikipedia.org/api/rest_v1/page/summary/'+encodeURIComponent(title))
+  return tfetch('https://en.wikipedia.org/api/rest_v1/page/summary/'+encodeURIComponent(title))
     .then(function(r){ if(!r.ok) throw new Error('sum'); return r.json(); });
 }
 function fetchHtml(title){
-  return fetch('https://en.wikipedia.org/api/rest_v1/page/mobile-html/'+encodeURIComponent(title))
+  return tfetch('https://en.wikipedia.org/api/rest_v1/page/mobile-html/'+encodeURIComponent(title))
     .then(function(r){ if(!r.ok) throw new Error('html'); return r.text(); });
 }
 function fetchCategories(title){
@@ -438,23 +457,42 @@ function render(art){
   hideLoading();
 }
 /* ---------- preload queue: keeps the next ~10 articles ready ---------- */
-var QUEUE_MAX=10, MAX_PARALLEL=1, failStreak=0;
+var QUEUE_MAX=10, MAX_PARALLEL=3, failStreak=0;
 function queued(t){ return state.queue.some(function(q){ return q.title===t; }); }
+var chainSeq=0, chains={}, lastFail=0;
 function fillQueue(){
   while(state.filling<MAX_PARALLEL && state.queue.length+state.filling<QUEUE_MAX){
     state.filling++;
-    pickAndBuild(false,3).then(function(a){
-      failStreak=0;
-      if(!queued(a.title)&&!state.seen[a.title]&&!state.stack.some(function(x){ return x.title===a.title; })){
-        state.queue.push(a);
-        if(a.hero){ var im=new Image(); im.src=a.hero; }
-      }
-    }).catch(function(){ failStreak++; }).then(function(){
-      state.filling--;
-      setTimeout(fillQueue, failStreak?Math.min(15000,2000*failStreak):600);
-    });
+    var cid=++chainSeq; chains[cid]=Date.now();
+    (function(cid){
+      pickAndBuild(false,3).then(function(a){
+        if(!chains[cid]) return;
+        failStreak=0;
+        if(!queued(a.title)&&!state.seen[a.title]&&!state.stack.some(function(x){ return x.title===a.title; })){
+          state.queue.push(a);
+          if(a.hero){ var im=new Image(); im.src=a.hero; }
+        }
+      }).catch(function(){ if(chains[cid]){ failStreak++; lastFail=Date.now(); } }).then(function(){
+        if(chains[cid]){ delete chains[cid]; state.filling--; }
+        setTimeout(fillQueue, failStreak?Math.min(15000,1500*failStreak):120);
+      });
+    })(cid);
   }
 }
+/* Keeps the queue at 10 with no swipe needed: a watchdog every 4 s, plus wake-ups when the tab/app returns or the network comes back.
+   A chain stuck for over 40 s (e.g. a fetch frozen while the phone was backgrounded) is dropped and replaced. */
+function topUp(resetFail){
+  var now=Date.now();
+  Object.keys(chains).forEach(function(k){ if(now-chains[k]>40000){ delete chains[k]; state.filling=Math.max(0,state.filling-1); } });
+  if(resetFail) failStreak=0;
+  else if(failStreak&&now-lastFail<Math.min(15000,1500*failStreak)) return;
+  if(state.idx>=0) fillQueue();
+}
+setInterval(function(){ topUp(false); },4000);
+document.addEventListener('visibilitychange',function(){ if(document.visibilityState==='visible') topUp(true); });
+window.addEventListener('online',function(){ topUp(true); });
+window.addEventListener('focus',function(){ topUp(false); });
+window.addEventListener('pageshow',function(){ topUp(true); });
 function takeQueued(){
   while(state.queue.length){ var a=state.queue.shift(); if(!state.seen[a.title]) return a; }
   return null;
@@ -472,7 +510,14 @@ function goNext(surprise){
     render(q); fillQueue(); return;
   }
   state.busy=true; showLoading();
-  pickAndBuild(!!surprise,4).then(function(art){
+  var waitQ=(!surprise&&state.filling>0)?new Promise(function(res,rej){
+    var t0=Date.now(),iv=setInterval(function(){
+      var a=takeQueued();
+      if(a){ clearInterval(iv); res(a); }
+      else if(Date.now()-t0>9000||state.filling===0){ clearInterval(iv); pickAndBuild(false,4).then(res,rej); }
+    },80);
+  }):pickAndBuild(!!surprise,4);
+  waitQ.then(function(art){
     state.stack=state.stack.slice(0,state.idx+1);
     state.stack.push(art); state.idx++;
     render(art); state.busy=false; fillQueue();
@@ -495,7 +540,7 @@ star.addEventListener('click',function(){
   saveBookmarks(); saveProfile(); updateStar();
 });
 function openTitle(t,panel){
-  $(panel).className='panel';
+  ovClose(panel==='hPanel'?'h':'bm');
   if(state.busy) return;
   applyDwell(); state.busy=true; showLoading();
   buildArticle(t).then(function(art){
@@ -520,14 +565,169 @@ function fillList(list,panel,titles,emptyMsg,limit){
 }
 $('bmBtn').addEventListener('click',function(){
   fillList($('bmList'),'bmPanel',state.bookmarks,'No saved articles yet. Tap the bookmark on an article to save it.',300);
-  $('bmPanel').className='panel open';
+  ovOpen('bm',function(){ $('bmPanel').className='panel open'; });
 });
 $('hisBtn').addEventListener('click',function(){
   fillList($('hList'),'hPanel',state.seenOrder.slice().reverse(),'Nothing viewed yet.',300);
-  $('hPanel').className='panel open';
+  ovOpen('h',function(){ $('hPanel').className='panel open'; });
 });
-$('hClose').addEventListener('click',function(){ $('hPanel').className='panel'; });
-$('bmClose').addEventListener('click',function(){ $('bmPanel').className='panel'; });
+$('hClose').addEventListener('click',function(){ ovClose('h'); });
+$('bmClose').addEventListener('click',function(){ ovClose('bm'); });
+
+/* ---------- overlays + system back button: back closes the top overlay instead of leaving the app ---------- */
+var OV=[], ovSkip=0;
+function ovHide(n){
+  if(n==='h') $('hPanel').className='panel';
+  else if(n==='bm') $('bmPanel').className='panel';
+  else if(n==='sh') $('shPanel').className='panel';
+  else if(n==='lb') hideLb();
+  else if(n==='welcome') $('welcome').className='';
+}
+function ovOpen(n,showFn){
+  if(OV.indexOf(n)!==-1){ showFn(); return; }
+  showFn(); OV.push(n);
+  try{ history.pushState({ov:n},''); }catch(e){}
+}
+function ovClose(n){
+  var i=OV.lastIndexOf(n); if(i<0){ ovHide(n); return; }
+  OV.splice(i,1); ovHide(n);
+  ovSkip++; try{ history.back(); }catch(e){ ovSkip--; }
+}
+window.addEventListener('popstate',function(){
+  if(ovSkip>0){ ovSkip--; return; }
+  if(OV.length){ ovHide(OV.pop()); }
+});
+window.wsOv={open:ovOpen,close:ovClose};
+
+/* ---------- image viewer: tap an image, pinch to zoom, drag to pan, double-tap to zoom, tap / swipe down / X to close ---------- */
+var lb=$('lb'), lbImg=$('lbImg'), LB={s:1,x:0,y:0,ptrs:{},pinch0:null,pan0:null,tapT:0,tapX:0,tapY:0,closeTimer:0,moved:false,downY:0,open:false};
+function bigSrc(src){
+  var m=src.match(/^(https:\/\/upload\.wikimedia\.org\/.*\/thumb\/.*\/)(\d+)px-([^\/]+)$/);
+  return m?m[1]+'1280px-'+m[3]:src;
+}
+function lbApply(anim){
+  lbImg.style.transition=anim?'transform .18s ease-out':'none';
+  lbImg.style.transform='translate('+LB.x+'px,'+LB.y+'px) scale('+LB.s+')';
+}
+function lbClamp(){
+  var w=lb.clientWidth,h=lb.clientHeight, nw=lbImg.naturalWidth||w, nh=lbImg.naturalHeight||h;
+  var f=Math.min(w/nw,h/nh), dw=nw*f*LB.s, dh=nh*f*LB.s;
+  var mx=Math.max(0,(dw-w)/2), my=Math.max(0,(dh-h)/2);
+  LB.x=Math.max(-mx,Math.min(mx,LB.x)); LB.y=Math.max(-my,Math.min(my,LB.y));
+}
+function lbZoomAt(cx,cy,s2){
+  s2=Math.max(1,Math.min(8,s2));
+  var w=lb.clientWidth,h=lb.clientHeight, px=cx-w/2, py=cy-h/2;
+  var ux=(px-LB.x)/LB.s, uy=(py-LB.y)/LB.s;
+  LB.s=s2; LB.x=px-ux*s2; LB.y=py-uy*s2;
+  if(s2===1){ LB.x=0; LB.y=0; } else lbClamp();
+}
+function openLb(src){
+  LB.s=1; LB.x=0; LB.y=0; LB.ptrs={}; LB.pinch0=null; LB.pan0=null; LB.open=true;
+  lbImg.onerror=function(){ if(lbImg.src!==src){ lbImg.onerror=null; lbImg.src=src; } };
+  lbImg.src=src; /* show the card's image instantly, then swap to the bigger one */
+  var big=bigSrc(src);
+  if(big!==src){ var pre=new Image(); pre.onload=function(){ if(LB.open&&lbImg.getAttribute('data-for')===src){ lbImg.src=big; } }; lbImg.setAttribute('data-for',src); pre.src=big; }
+  lbApply(false); lb.style.background='rgba(0,0,0,1)'; ovOpen('lb',function(){ lb.className='open'; });
+}
+function closeLb(){ ovClose('lb'); }
+function hideLb(){ LB.open=false; clearTimeout(LB.closeTimer); lb.className=''; lbImg.removeAttribute('src'); lbImg.removeAttribute('data-for'); }
+$('lbClose').addEventListener('pointerdown',function(e){ e.stopPropagation(); });
+$('lbClose').addEventListener('click',function(e){ e.stopPropagation(); closeLb(); });
+function lbPts(){ return Object.keys(LB.ptrs).map(function(k){ return LB.ptrs[k]; }); }
+lb.addEventListener('pointerdown',function(e){
+  try{ lb.setPointerCapture(e.pointerId); }catch(x){}
+  LB.ptrs[e.pointerId]={x:e.clientX,y:e.clientY};
+  var p=lbPts();
+  if(p.length===2){
+    LB.moved=true; clearTimeout(LB.closeTimer);
+    LB.pinch0={d:Math.hypot(p[0].x-p[1].x,p[0].y-p[1].y),s:LB.s};
+    LB.pan0=null;
+  } else if(p.length===1){
+    LB.moved=false; LB.downY=e.clientY;
+    LB.pan0={x:e.clientX,y:e.clientY,ox:LB.x,oy:LB.y};
+  }
+});
+lb.addEventListener('pointermove',function(e){
+  if(!LB.ptrs[e.pointerId]) return;
+  LB.ptrs[e.pointerId]={x:e.clientX,y:e.clientY};
+  var p=lbPts();
+  if(p.length>=2&&LB.pinch0){
+    var d=Math.hypot(p[0].x-p[1].x,p[0].y-p[1].y);
+    lbZoomAt((p[0].x+p[1].x)/2,(p[0].y+p[1].y)/2,LB.pinch0.s*d/LB.pinch0.d);
+    lbApply(false);
+  } else if(p.length===1&&LB.pan0){
+    var dx=e.clientX-LB.pan0.x, dy=e.clientY-LB.pan0.y;
+    if(Math.abs(dx)>6||Math.abs(dy)>6) LB.moved=true;
+    if(LB.s>1){ LB.x=LB.pan0.ox+dx; LB.y=LB.pan0.oy+dy; lbClamp(); lbApply(false); }
+    else { LB.y=dy; LB.x=dx*0.3; lbApply(false); lb.style.background='rgba(0,0,0,'+Math.max(0.2,1-Math.abs(dy)/500)+')'; }
+  }
+});
+function lbUp(e){
+  if(!LB.ptrs[e.pointerId]) return;
+  delete LB.ptrs[e.pointerId];
+  var n=Object.keys(LB.ptrs).length;
+  if(n===1){ var r=lbPts()[0]; LB.pinch0=null; LB.pan0={x:r.x,y:r.y,ox:LB.x,oy:LB.y}; return; }
+  if(n>0) return;
+  LB.pinch0=null; LB.pan0=null;
+  if(LB.s<1.05){ LB.s=1; }
+  if(LB.s===1){
+    if(Math.abs(LB.y)>110){ closeLb(); return; }
+    LB.x=0; LB.y=0; lbApply(true); lb.style.background='rgba(0,0,0,1)';
+  } else { lbClamp(); lbApply(true); }
+  if(!LB.moved&&e.type==='pointerup'){
+    var now=Date.now();
+    if(now-LB.tapT<300&&Math.hypot(e.clientX-LB.tapX,e.clientY-LB.tapY)<40){
+      clearTimeout(LB.closeTimer); LB.tapT=0;
+      if(LB.s>1){ LB.s=1; LB.x=0; LB.y=0; } else lbZoomAt(e.clientX,e.clientY,3);
+      lbApply(true);
+    } else {
+      LB.tapT=now; LB.tapX=e.clientX; LB.tapY=e.clientY;
+      if(LB.s===1){ clearTimeout(LB.closeTimer); LB.closeTimer=setTimeout(closeLb,300); }
+    }
+  }
+}
+lb.addEventListener('pointerup',lbUp);
+lb.addEventListener('pointercancel',lbUp);
+lb.addEventListener('wheel',function(e){ e.preventDefault(); lbZoomAt(e.clientX,e.clientY,LB.s*(e.deltaY<0?1.2:1/1.2)); lbApply(false); },{passive:false});
+document.addEventListener('keydown',function(e){ if(e.key==='Escape'&&LB.open) closeLb(); });
+/* tapping an article image opens it; a swipe or scroll that starts on an image does not */
+var imgDown=null;
+card.addEventListener('pointerdown',function(e){ imgDown={x:e.clientX,y:e.clientY,t:Date.now()}; },true);
+card.addEventListener('click',function(e){
+  var t=e.target; if(!t||t.tagName!=='IMG'||t.id==='lbImg') return;
+  if(!imgDown||Math.hypot(e.clientX-imgDown.x,e.clientY-imgDown.y)>10||Date.now()-imgDown.t>600) return;
+  if(!t.getAttribute('src')) return;
+  openLb(t.currentSrc||t.src);
+});
+
+/* ---------- share ---------- */
+function wikiUrl(t){ return 'https://en.wikipedia.org/wiki/'+encodeURIComponent(t.replace(/ /g,'_')).replace(/%3A/g,':').replace(/%2C/g,','); }
+function copyText(txt){
+  if(navigator.clipboard&&navigator.clipboard.writeText) return navigator.clipboard.writeText(txt);
+  return new Promise(function(res,rej){ try{ var ta=document.createElement('textarea'); ta.value=txt; ta.style.position='fixed'; ta.style.opacity='0'; document.body.appendChild(ta); ta.select(); var ok=document.execCommand('copy'); document.body.removeChild(ta); ok?res():rej(); }catch(e){ rej(e); } });
+}
+function openSharePanel(title,url){
+  $('shUrl').textContent=url;
+  var l=$('shList'); l.innerHTML='';
+  var cp=document.createElement('div'); cp.className='bmItem'; cp.textContent='Copy link';
+  cp.addEventListener('click',function(){ copyText(url).then(function(){ toast('Link copied'); },function(){ toast('Could not copy, long-press the link above'); }); });
+  l.appendChild(cp);
+  var u=encodeURIComponent(url), t=encodeURIComponent(title);
+  [['WhatsApp','https://wa.me/?text='+t+'%20'+u],['Telegram','https://t.me/share/url?url='+u+'&text='+t],['X (Twitter)','https://twitter.com/intent/tweet?text='+t+'&url='+u],
+   ['Facebook','https://www.facebook.com/sharer/sharer.php?u='+u],['Reddit','https://www.reddit.com/submit?url='+u+'&title='+t],['Email','mailto:?subject='+t+'&body='+u]].forEach(function(x){
+    var a=document.createElement('a'); a.className='bmItem'; a.href=x[1]; a.target='_blank'; a.rel='noopener'; a.textContent=x[0]; l.appendChild(a);
+  });
+  ovOpen('sh',function(){ $('shPanel').className='panel open'; });
+}
+$('shareBtn').addEventListener('click',function(){
+  var art=state.stack[state.idx]; if(!art) return;
+  var url=wikiUrl(art.title);
+  if(navigator.share){
+    navigator.share({title:art.title,text:art.title,url:url}).catch(function(e){ if(e&&e.name==='AbortError') return; openSharePanel(art.title,url); });
+  } else openSharePanel(art.title,url);
+});
+$('shClose').addEventListener('click',function(){ ovClose('sh'); });
 
 /* ---------- swipe ---------- */
 var sx=0,sy=0,dx=0,drag=false,lock=null;
@@ -580,12 +780,13 @@ loadState();
 (function(){
   var seenWelcome=false; try{ seenWelcome=localStorage.getItem('ws_welcomed')==='1'; }catch(e){}
   var hasState=getCookie('ws_profile')!==null||state.bookmarks.length>0||state.seenOrder.length>0;
-  if(!seenWelcome&&!hasState){ $('welcome').className='open'; }
-  var closeW=function(){ $('welcome').className=''; try{ localStorage.setItem('ws_welcomed','1'); }catch(e){} };
+  if(!seenWelcome&&!hasState){ window.wsOv.open('welcome',function(){ $('welcome').className='open'; }); }
+  var closeW=function(){ window.wsOv.close('welcome'); try{ localStorage.setItem('ws_welcomed','1'); }catch(e){} };
   $('welcomeOk').addEventListener('click',closeW);
   $('welcome').addEventListener('click',function(e){ if(e.target===$('welcome')) closeW(); });
 })();
 showLoading();
+setTimeout(fillQueue,300);
 pickAndBuild(false,4).then(function(art){
   state.stack=[art]; state.idx=0; render(art); fillQueue();
 }).catch(function(){
