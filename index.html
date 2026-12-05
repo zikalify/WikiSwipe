@@ -288,12 +288,14 @@ function saveBookmarks(){ try{ localStorage.setItem('ws_bm',JSON.stringify(state
 
 /* ---------- wikipedia api ---------- */
 var API='https://en.wikipedia.org/w/api.php';
+var lastRL=0, REJ={}, INF={};
 function tfetch(url){
-  if(!window.AbortController) return fetch(url);
+  var nf=function(r){ if(r&&r.status===429) lastRL=Date.now(); return r; };
+  if(!window.AbortController) return fetch(url).then(nf);
   var c=new AbortController(), t=setTimeout(function(){ c.abort(); },15000);
-  return fetch(url,{signal:c.signal}).then(function(r){ clearTimeout(t); return r; },function(e){ clearTimeout(t); throw e; });
+  return fetch(url,{signal:c.signal}).then(function(r){ clearTimeout(t); return nf(r); },function(e){ clearTimeout(t); throw e; });
 }
-function jget(url){ return tfetch(url).then(function(r){ if(!r.ok) throw new Error('http '+r.status); return r.json(); }); }
+function jget(url){ return tfetch(url).then(function(r){ if(r.status===429) lastRL=Date.now(); if(!r.ok) throw new Error('http '+r.status); return r.json(); }); }
 function fetchRandomTitle(){
   return jget(API+'?action=query&format=json&origin=*&list=random&rnnamespace=0&rnlimit=1')
     .then(function(d){ return d.query.random[0].title; });
@@ -307,7 +309,13 @@ function cmUrl(topic,extra){
    random timestamp window for historical variety. Timestamp order alone is never used: bots mass-add
    one genre in bursts, so uniform-over-time windows over-serve whatever was flooded in. */
 var CAT_EPOCH=Date.UTC(2003,0,1);
+var cmCache={};
 function fetchCategoryMembers(topic){
+  var ce=cmCache[topic];
+  if(ce&&Date.now()-ce.at<600e3) return Promise.resolve(ce.m);
+  return fetchCategoryMembersRaw(topic).then(function(m){ if(m.length) cmCache[topic]={at:Date.now(),m:m}; return m; });
+}
+function fetchCategoryMembersRaw(topic){
   return jget(cmUrl(topic,'')).then(function(d){
     var m=(d.query&&d.query.categorymembers)||[];
     if(m.length<500) return m;
@@ -333,7 +341,7 @@ function pickFromCategory(topic,depth){
   });
 }
 function okTitle(t){
-  return !/^(List|Lists|Index|Outline|Timeline|Glossary) of /i.test(t) && !/\(disambiguation\)$/i.test(t) && t.indexOf(':')===-1;
+  return !REJ[t] && !INF[t] && !/^(List|Lists|Index|Outline|Timeline|Glossary) of /i.test(t) && !/\(disambiguation\)$/i.test(t) && t.indexOf(':')===-1;
 }
 function fetchSummary(title){
   return tfetch('https://en.wikipedia.org/api/rest_v1/page/summary/'+encodeURIComponent(title))
@@ -343,7 +351,9 @@ function fetchHtml(title){
   return tfetch('https://en.wikipedia.org/api/rest_v1/page/mobile-html/'+encodeURIComponent(title))
     .then(function(r){ if(!r.ok) throw new Error('html'); return r.text(); });
 }
+var catsC={};
 function fetchCategories(title){
+  if(catsC[title]) return Promise.resolve(catsC[title]);
   return jget(API+'?action=query&format=json&origin=*&prop=categories&clshow=!hidden&cllimit=50&titles='+encodeURIComponent(title))
     .then(function(d){
       var pages=d.query&&d.query.pages||{}; var out=[];
@@ -488,21 +498,22 @@ function stripDupDesc(body,desc){
 }
 function buildArticle(title,requireUnseen){
   title=String(title).replace(/_/g,' ');
+  var orig=title;
   return Promise.all([fetchSummary(title).catch(function(){return null;}),
                       fetchHtml(title).catch(function(){return null;}),
                       fetchCategories(title).catch(function(){return [];})])
   .then(function(rs){
     var sum=rs[0], html=rs[1], cats=rs[2];
-    if(sum&&sum.type==='disambiguation') throw new Error('dab');
+    if(sum&&sum.type==='disambiguation'){ REJ[title]=1; throw new Error('dab'); }
     if(!html) throw new Error('nohtml');
     /* resolve redirects to the canonical title, so an alias of an already-seen article counts as seen */
     var canon=(sum&&sum.titles&&(sum.titles.canonical||sum.titles.normalized));
     if(canon) title=String(canon).replace(/_/g,' ');
-    if(requireUnseen&&state.seen[title]) throw new Error('seen');
+    if(requireUnseen&&state.seen[title]){ REJ[orig]=1; throw new Error('seen'); }
     var body=extractReader(html);
     var desc=(sum&&sum.description)||'';
     body=stripDupDesc(body,desc);
-    if(body.replace(/<[^>]+>/g,'').trim().length<300) throw new Error('thin');
+    if(body.replace(/<[^>]+>/g,'').trim().length<300){ REJ[title]=1; throw new Error('thin'); }
     return {
       title:title,
       desc:desc,
@@ -669,7 +680,7 @@ function rankPick(cands){
   var entries=ok.map(function(c){ return [c.title,Math.max(0.2,c.score+2*(state.famScores[c.fam]||0))]; });
   return weightedPick(entries);
 }
-function fetchRandomBatch(){
+function fetchRandomBatchRaw(){
   return jget(API+'?action=query&format=json&origin=*&generator=random&grnnamespace=0&grnlimit=20&prop=categories&cllimit=50&clnamespace=14')
     .then(function(d){
       return Object.keys((d.query&&d.query.pages)||{}).map(function(k){
@@ -677,6 +688,18 @@ function fetchRandomBatch(){
         return {title:p.title,cats:(p.categories||[]).map(function(c){ return c.title.replace(/^Category:/,''); }),fam:0};
       }).map(function(c){ c.fam=famOf(c.title,c.cats); return c; });
     },function(){ return []; });
+}
+var rbuf=[], rbufP=null;
+function fetchRandomBatch(){
+  rbuf=rbuf.filter(function(c){ return !state.seen[c.title]; });
+  if(rbuf.length>=8) return Promise.resolve(rbuf.slice());
+  if(!rbufP) rbufP=fetchRandomBatchRaw().then(function(cs){
+    rbufP=null;
+    cs.forEach(function(c){ catsC[c.title]=c.cats; if(!rbuf.some(function(x){return x.title===c.title;})) rbuf.push(c); });
+    rbuf=rbuf.filter(function(c){ return !state.seen[c.title]; });
+    return rbuf.slice();
+  },function(){ rbufP=null; return rbuf.slice(); });
+  return rbufP;
 }
 var popCache={at:0,titles:[]};
 function fetchPopular(){
@@ -773,8 +796,9 @@ function randomUnseen(n){
 }
 /* Pick + build with automatic retries, so a bad pick (list, disambiguation, thin page) never shows an error. */
 function pickAndBuild(surprise,tries){
-  return (surprise?randomUnseen():pickNextTitle()).then(function(t){ return buildArticle(t,true); }).catch(function(){
-    if(tries>0) return new Promise(function(r){ setTimeout(r,350); }).then(function(){ return pickAndBuild(surprise,tries-1); });
+  var held=null;
+  return (surprise?randomUnseen():pickNextTitle()).then(function(t){ if(t){ held=String(t).replace(/_/g,' '); INF[held]=1; } return buildArticle(t,true); }).then(function(a){ if(held) delete INF[held]; return a; },function(e){ if(held) delete INF[held]; throw e; }).catch(function(){
+    if(tries>0&&Date.now()-lastRL>20e3) return new Promise(function(r){ setTimeout(r,350); }).then(function(){ return pickAndBuild(surprise,tries-1); });
     throw new Error('pick');
   });
 }
@@ -867,7 +891,7 @@ function fillQueue(){
         }
       }).catch(function(){ if(chains[cid]){ failStreak++; lastFail=Date.now(); } }).then(function(){
         if(chains[cid]){ delete chains[cid]; state.filling--; }
-        setTimeout(fillQueue, failStreak?Math.min(15000,1500*failStreak):120);
+        setTimeout(fillQueue, failStreak?(Date.now()-lastRL<120e3?Math.min(10000,2500*failStreak):Math.min(4000,700*failStreak)):120);
       });
     })(cid);
   }
@@ -887,7 +911,7 @@ window.addEventListener('online',function(){ topUp(true); });
 window.addEventListener('focus',function(){ topUp(false); });
 window.addEventListener('pageshow',function(){ topUp(true); });
 function takeQueued(){
-  while(state.queue.length){ var a=state.queue.shift(); if(!state.seen[a.title]) return a; }
+  while(state.queue.length){ var a=state.queue.shift(); if(!state.stack.some(function(x){ return x.title===a.title; })) return a; }
   return null;
 }
 function goNext(surprise){
