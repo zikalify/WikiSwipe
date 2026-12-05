@@ -111,6 +111,7 @@
   #lb.open { display:block; }
   #lbImg { position:absolute; left:0; top:0; width:100%; height:100%; object-fit:contain; transform-origin:50% 50%; will-change:transform; -webkit-user-drag:none; pointer-events:none; }
   #lbClose { position:absolute; top:calc(12px + env(safe-area-inset-top)); right:14px; width:42px; height:42px; border-radius:50%; border:0; background:rgba(255,255,255,.16); color:#fff; font-size:20px; z-index:2; cursor:pointer; }
+  #lbProg { position:absolute; left:50%; bottom:calc(28px + env(safe-area-inset-bottom)); transform:translateX(-50%); color:#c8cdd3; font-size:12px; letter-spacing:.08em; display:none; background:rgba(255,255,255,.1); padding:5px 12px; border-radius:12px; z-index:2; cursor:pointer; }
   #aBody img, #aHero { cursor:zoom-in; }
   img.tr, #aBody img.tr { background:#e9ecef; padding:14px; border-radius:12px; box-sizing:border-box; }
   #lbImg.tr { background:#e9ecef; border-radius:12px; padding:16px; box-sizing:border-box; object-fit:contain; }
@@ -182,7 +183,7 @@
   <div id="shUrl"></div>
   <div id="shList"></div>
 </div>
-<div id="lb"><img id="lbImg" alt=""><button id="lbClose" type="button" aria-label="Close">&#10005;</button></div>
+<div id="lb"><img id="lbImg" alt=""><div id="lbProg">loading HD&hellip;</div><button id="lbClose" type="button" aria-label="Close">&#10005;</button></div>
 <div id="toast"></div>
 <script>
 (function(){
@@ -979,8 +980,46 @@ function lbFit(){
 /* ---------- image viewer: tap an image, pinch to zoom, drag to pan, double-tap to zoom, tap / swipe down / X to close ---------- */
 var lb=$('lb'), lbImg=$('lbImg'), LB={s:1,x:0,y:0,ptrs:{},pinch0:null,pan0:null,tapT:0,tapX:0,tapY:0,closeTimer:0,moved:false,downY:0,open:false};
 function bigSrc(src){
-  var m=src.match(/^(https:\/\/upload\.wikimedia\.org\/.*\/thumb\/.*\/)(\d+)px-([^\/]+)$/);
+  var m=src.match(/^(https:\/\/(?:upload|thumb)\.wikimedia\.org\/.*\/thumb\/.*\/)(\d+)px-([^\/]+)$/);
   return m?m[1]+'1280px-'+m[3]:src;
+}
+/* Connection-aware image quality, checked fresh at every tap. Network Information API is missing on
+   Safari/iOS and some browsers: unknown is treated as moderate so mobile data never gets a surprise
+   15MB download. On the change event nothing is cached, so the next tap uses the new network. */
+function netMode(){
+  try{
+    var c=navigator.connection||navigator.mozConnection||navigator.webkitConnection;
+    if(!c) return 'moderate';
+    if(c.saveData) return 'moderate';
+    if(c.type==='cellular') return 'moderate';
+    var et=c.effectiveType;
+    if(et==='slow-2g'||et==='2g'||et==='3g') return 'moderate';
+    return 'full';
+  }catch(e){ return 'moderate'; }
+}
+/* Resolve the best displayable version of a Commons file for the current mode.
+   full: original up to 15MB, else a 3000px thumb. moderate: original up to 2MB, else a 1600px thumb.
+   TIFFs always use a rendered thumb because browsers cannot display the originals. */
+function hdSrc(src,mode,cb){
+  var m=src.match(/^https:\/\/(?:upload|thumb)\.wikimedia\.org\/.*\/(?:thumb\/)?.*\/(?:\d+px-)?([^\/]+)$/);
+  if(!m) return cb(null);
+  var name;
+  try{ name=decodeURIComponent(m[1]).replace(/_/g,' '); }catch(e){ return cb(null); }
+  if(!/\.(jpe?g|png|gif|webp|svg|tiff?)$/i.test(name)) return cb(null);
+  var cap=mode==='full'?15*1024*1024:2*1024*1024;
+  var tw=mode==='full'?3000:1600;
+  jget(API+'?action=query&format=json&origin=*&titles='+encodeURIComponent('File:'+name)+'&prop=imageinfo&iiprop=url%7Csize&iiurlwidth='+tw)
+    .then(function(d){
+      var pages=(d.query&&d.query.pages)||{};
+      var p=pages[Object.keys(pages)[0]];
+      var ii=p&&p.imageinfo&&p.imageinfo[0];
+      if(!ii) return cb(null);
+      var url;
+      if(/\.tiff?$/i.test(name)) url=ii.thumburl||ii.url;
+      else if(ii.size<=cap) url=ii.url;
+      else url=ii.thumburl||ii.url;
+      cb(url);
+    },function(){ cb(null); });
 }
 function lbApply(anim){
   lbImg.style.transition=anim?'transform .18s ease-out':'none';
@@ -1000,13 +1039,46 @@ function lbZoomAt(cx,cy,s2){
   LB.s=s2; LB.x=px-ux*s2; LB.y=py-uy*s2;
   if(s2===1){ LB.x=0; LB.y=0; } else lbClamp();
 }
+/* Moderate mode: after the capped image loads, offer the full original as an opt-in tap. */
+function lbFullPill(forSrc){
+  var prog=$('lbProg');
+  prog.textContent='Tap for full quality';
+  prog.style.display='block';
+  prog.onclick=function(){
+    prog.onclick=null; prog.textContent='loading HD\u2026';
+    hdSrc(forSrc,'full',function(u){
+      if(!u){ prog.style.display='none'; return; }
+      var pre=new Image();
+      pre.onload=function(){ prog.style.display='none'; if(LB.open&&lbImg.getAttribute('data-for')===forSrc){ lbImg.src=u; } };
+      pre.onerror=function(){ prog.style.display='none'; };
+      pre.src=u;
+    });
+  };
+}
 function openLb(src,isTr){
   lbImg.classList.toggle('tr',!!isTr); lbFit();
   LB.s=1; LB.x=0; LB.y=0; LB.ptrs={}; LB.pinch0=null; LB.pan0=null; LB.open=true;
   lbImg.onerror=function(){ if(lbImg.src!==src){ lbImg.onerror=null; lbImg.src=src; } };
   lbImg.src=src; /* show the card's image instantly, then swap to the bigger one */
+  lbImg.setAttribute('data-for',src);
   var big=bigSrc(src);
-  if(big!==src){ var pre=new Image(); pre.onload=function(){ if(LB.open&&lbImg.getAttribute('data-for')===src){ lbImg.src=big; } }; lbImg.setAttribute('data-for',src); pre.src=big; }
+  if(big!==src){ var pre=new Image(); pre.onload=function(){ if(LB.open&&lbImg.getAttribute('data-for')===src){ lbImg.src=big; } }; pre.src=big; }
+  var prog=$('lbProg'); prog.style.display='none'; prog.onclick=null; prog.textContent='loading HD\u2026';
+  var mode=netMode();
+  hdSrc(src,mode,function(u){
+    if(!u||u===big||u===src) return;
+    prog.style.display='block';
+    var pre2=new Image();
+    pre2.onload=function(){
+      prog.style.display='none';
+      if(LB.open&&lbImg.getAttribute('data-for')===src){
+        lbImg.src=u;
+        if(mode==='moderate') lbFullPill(src); /* offer the full original on demand */
+      }
+    };
+    pre2.onerror=function(){ prog.style.display='none'; };
+    pre2.src=u;
+  });
   lbApply(false); lb.style.background='rgba(0,0,0,1)'; ovOpen('lb',function(){ lb.className='open'; });
 }
 function closeLb(){ ovClose('lb'); }
