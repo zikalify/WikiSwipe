@@ -355,7 +355,8 @@ function saveBookmarks(){ try{ localStorage.setItem('ws_bm',JSON.stringify(state
 /* ---------- wikipedia api ---------- */
 var LANG='en'; try{ LANG=localStorage.getItem('ws_lang')||'en'; }catch(e){}
 if(!/^[a-z][a-z0-9-]{0,11}$/.test(LANG)) LANG='en';
-var WMAP={gsw:'als',lzh:'zh-classical',nan:'zh-min-nan',rup:'roa-rup',sgs:'bat-smg',vro:'fiu-vro',yue:'zh-yue'}; var WC=WMAP[LANG]||LANG;
+var WMAP={gsw:'als',lzh:'zh-classical',nan:'zh-min-nan',rup:'roa-rup',sgs:'bat-smg',vro:'fiu-vro',yue:'zh-yue'}; var WFB={aa:'am',ak:'en',bol:'en',cho:'en',cr:'en',hz:'en',ii:'zh',iu:'en',kj:'en',kl:'da',kr:'en',lrc:'fa',mh:'en',mus:'en',na:'en',ng:'en',ti:'am',pi:'hi',sg:'fr',tdd:'zh',ady:'ru',chy:'en'}; var WFBD={};
+var WC=WFB[LANG]||WMAP[LANG]||LANG;
 var HOST='https://'+WC+'.wikipedia.org';
 var API=HOST+'/w/api.php';
 var RTL={'ar':1,'arc':1,'ary':1,'arz':1,'azb':1,'bcc':1,'bqi':1,'ckb':1,'dv':1,'fa':1,'glk':1,'he':1,'khw':1,'ks':1,'ku':1,'mzn':1,'nqo':1,'pnb':1,'ps':1,'sd':1,'ug':1,'ur':1,'yi':1};
@@ -456,7 +457,7 @@ function fetchHtml(title){
 var catsC={};
 function fetchCategories(title){
   if(catsC[title]) return Promise.resolve(catsC[title]);
-  return jget(API+'?action=query&format=json&origin=*&prop=categories&clshow=!hidden&cllimit=50&titles='+encodeURIComponent(title))
+  return jget(API+'?action=query&format=json&origin=*&prop=categories&clshow=!hidden&cllimit=max&titles='+encodeURIComponent(title))
     .then(function(d){
       var pages=d.query&&d.query.pages||{}; var out=[];
       Object.keys(pages).forEach(function(k){ (pages[k].categories||[]).forEach(function(c){ out.push(catName(c.title)); }); });
@@ -547,6 +548,11 @@ function extractReader(html,heroUrl){
   var doc=new DOMParser().parseFromString(html,'text/html');
   doc.querySelectorAll('table.routemap,.routemap,.RMbox,table.infobox,table.navbox,table.ambox,table.metadata,table.sidebar,table.vertical-navbox,table.mbox-small,table.tmbox,table.cmbox,table.plainlinks.metadata,table.noprint,table.navbar,table.mw-collapsible.navbox-inner,table[role="presentation"],table.toc,.toc,style,script,link,meta,.infobox,.navbox,.hatnote,.metadata,.ambox,sup.reference,sup.mw-ref,.mw-ref,.reference,a[href*="#cite_note"],a[href*="#cite_ref"],[role="doc-noteref"],.mw-reflink-text,sup.Inline-Template,span.Inline-Template,.Inline-Template,.mw-editsection,.shortdescription,.mw-empty-elt,.noprint,.gallerybox,.reflist,.reference-list,.refbegin,.mw-references-wrap,.citation,.printfooter,.catlinks,.mw-authority-control').forEach(function(e){ e.remove(); });
   doc.querySelectorAll('style,link,span.mw-empty-elt,.mw-editsection').forEach(function(x){ x.remove(); });
+  /* infoboxes and template boxes in any edition: class names differ per language, so drop by pattern, and drop every table or collapse wrapper in the lead section unless it is a real wikitable */
+  doc.querySelectorAll('[class*="infobox"],[class*="taxobox"],[class*="biota"],[class*="vcard"],[class*="sidebar"],[class*="navbox"],[class*="hatnote"],[class*="ambox"],[class*="mbox"],[class*="stub"],[class*="portal"],[class*="geobox"],[class*="Infobox"],[class*="Taxobox"],[class*="Navbox"],[class*="Infobox"],.pcs-collapse-table-container').forEach(function(x){ if(x.querySelector&&x.querySelector('table.wikitable')&&!/infobox|taxobox|biota|navbox/i.test(x.className||'')) return; x.remove(); });
+  var lead=doc.querySelector('section[data-mw-section-id="0"]');
+  if(lead) lead.querySelectorAll('table').forEach(function(x){ if(!/wikitable/.test(x.className||'')) x.remove(); });
+  doc.querySelectorAll('table.pcs-collapse-table').forEach(function(x){ if(!/wikitable/.test(x.className||'')) x.remove(); });
   /* tiny inline icons (public-domain icons, padlocks, audio glyphs): noise in a reader */
   doc.querySelectorAll('img').forEach(function(im){
     var w=parseInt(im.getAttribute('width')||'0',10), h=parseInt(im.getAttribute('height')||'0',10);
@@ -607,6 +613,7 @@ function extractReader(html,heroUrl){
     /* attribution/licence boilerplate templates ("This article incorporates public domain material from ...") */
     if(/^(this|parts of this)\s+(article|section|page|list|entry|table|paragraph)\s+(incorporates|contains|includes|is based|draws|uses|is derived)/i.test(txt)) continue;
     if(txt.length<2) continue;
+    if(/\{\{|\}\}|\[\[|\]\]|Lua error|Script error|Cite error|Expression error|Template:|\bwikitable\b|\|\s*class=|\|\-\-/.test(txt)) continue;
     if(tag==='P'&&txt.length<40) continue;
     words+=txt.split(/\s+/).length;
     if(words>3200) break;
@@ -634,16 +641,17 @@ function buildArticle(title,requireUnseen){
   var orig=title;
   return Promise.all([fetchSummary(title).catch(function(){return null;}),
                       fetchHtml(title).catch(function(){return null;}),
-                      fetchCategories(title).catch(function(){return [];})])
+                      fetchCategories(title).catch(function(){return [];}),
+                      (locked()?enCheck(title).catch(function(){return false;}):Promise.resolve(false))])
   .then(function(rs){
-    var sum=rs[0], html=rs[1], cats=rs[2];
+    var sum=rs[0], html=rs[1], cats=rs[2], enHit=rs[3];
     if(sum&&sum.type==='disambiguation'){ REJ[title]=1; throw new Error('dab'); }
     if(!html) throw new Error('nohtml');
     /* resolve redirects to the canonical title, so an alias of an already-seen article counts as seen */
     var canon=(sum&&sum.titles&&(sum.titles.canonical||sum.titles.normalized));
     if(canon) title=String(canon).replace(/_/g,' ');
     if(requireUnseen&&state.seen[title]){ REJ[orig]=1; throw new Error('seen'); }
-    if(locked()&&isAdult(title,(sum&&sum.description)||'',cats)){ REJ[orig]=1; REJ[title]=1; throw new Error('adult'); }
+    if(locked()&&(enHit||isAdult(title,(sum&&sum.description)||'',cats)||isAdult(orig,'',[]))){ REJ[orig]=1; REJ[title]=1; throw new Error('adult'); }
     var body=extractReader(html,(sum&&sum.thumbnail&&sum.thumbnail.source)||'');
     var desc=(sum&&sum.description)||'';
     body=stripDupDesc(body,desc);
@@ -947,12 +955,34 @@ function pickAndBuild(surprise,tries){
    browser resets to locked, the safer state, not the weaker one. */
 try{ localStorage.removeItem('ws_kids'); }catch(e){}
 function locked(){ try{ return localStorage.getItem('ws_unlock')!=='1'; }catch(e){ return true; } }
-var ADULT_T=/\b(porn|porno|pornograph\w*|hentai|erotic\w*|erotik\w*|erotis\w*|nudes?\b|nudity|nudist\w*|nudit\w*|fetish|orgasm\w*|masturbat\w*|dildo|vibrator|stripper|brothel|prostitut\w*|escort|onlyfans|playboy|sex tapes?|sex films?|sex toys?|sex shops?|bdsm|bondage|kama sutra)/i;
-var ADULT_C=/porn|erot|hentai|sex|nud|fetish|prostitut|strip|playboy|bdsm|adult film|adult enterta|intim|masturb/i;
+var T_EN=/\b(porn\w*|hentai|erotic\w*|erotism|nudes?|nudity|nudists?|nudism|fetish\w*|orgasm\w*|masturbat\w*|ejaculat\w*|dildos?|strippers?|striptease|brothels?|prostitut\w*|escort (?:services?|agenc\w+|girls?)|onlyfans|playboy|sex (?:tapes?|films?|toys?|shops?|scandals?|work\w*|positions?|acts?|offenders?|trafficking|slave\w*|dolls?|industry|crimes?|symbols?|education|videos?)|sexual\w*|sexuality|sexting|bdsm|bondage|kama sutra|cunnilingus|fellatio|oral sex|anal sex|genitals?|genitalia|vagina|penis|clitoris|vulva|incest|rape|rapist|pedophil\w*|paedophil\w*|intercourse|pussy|bukkake|gangbang|sex)\b/i;
+var T_EN_EXACT=/^(sex|sexual intercourse|sex organs?|sex position|sexual intercourse|coitus|copulation)$/i;
+var C_EN=/\b(porn\w*|erotic\w*|hentai|nudity|nudism|naturism|nude (?:art|photography|sculptures?|paintings?|models?|beaches|in)|fetish\w*|prostitut\w*|sex (?:work\w*|industry|crimes?|offenders?|trafficking|positions?|acts?|toys?|symbols?|education|scandals?|and the law)|sexual\w*|sexuality|strip clubs?|stripteas\w*|strippers?|bdsm|brothels?|adult (?:films?|entertainment|videos?|models?)|masturbat\w*|sex organs?|genitalia|incest|rape|pedophil\w*|paedophil\w*)\b|^sex$/i;
+var T_LOCAL_LATIN=/(?:^|[^\p{L}])(?:porn\w*|erot\w*|hentai|sex(?:ual\w*|uell\w*|ualit\w*|o|e|y)?(?!\p{L})|sesso|seks\w*|prostitu\w*|fetich\w*|fetisch\w*|nudis\w*|nudit\w*|desnud\w*|masturba\w*|bdsm|pornograf\w*|ponograf\w*|khi\u00eau d\u00e2m|m\u1ea1i d\u00e2m|t\u00ecnh d\u1ee5c|bugil|cabul|telanjang|fahi\u015fe|\u00e7\u0131plak|ngono|ukahaba)/iu;
+var T_LOCAL_SUB=/\u30dd\u30eb\u30ce|\u30a8\u30ed|\u30a2\u30c0\u30eb\u30c8|\u6027\u884c\u70ba|\u6027\u4ea4|\u58f2\u6625|\u98a8\u4fd7|\u30cc\u30fc\u30c9|\u308f\u3044\u305b\u3064|\u731f\u891d|\u30bb\u30c3\u30af\u30b9|\u8272\u60c5|\u60c5\u8272|\u6deb|\u6027\u884c\u4e3a|\u5356\u6deb|\u8ce3\u6deb|\u5993|\u88f8\u4f53|\u88f8\u9ad4|\u6027\u611b|\u6027\u7231|\u8131\u8863\u821e|\u812b\u8863\u821e|\ud3ec\ub974\ub178|\uc5d0\ub85c|\uc131\ud589\uc704|\uc131\uad50|\ub9e4\ucd98|\uc131\ub9e4\ub9e4|\ub204\ub4dc|\uc74c\ub780|\uc57c\ub3d9|\uc12d\uc2a4|\u043f\u043e\u0440\u043d|\u044d\u0440\u043e\u0442|\u0435\u0440\u043e\u0442|\u0441\u0435\u043a\u0441|\u043f\u0440\u043e\u0441\u0442\u0438\u0442\u0443|\u043e\u0431\u043d\u0430\u0436\u0451\u043d\u043d|\u043e\u0431\u043d\u0430\u0436\u0435\u043d\u043d|\u0444\u0435\u0442\u0438\u0448|\u043c\u0430\u0441\u0442\u0443\u0440\u0431|\u0431\u0434\u0441\u043c|\u0625\u0628\u0627\u062d|\u0627\u0628\u0627\u062d|\u062f\u0639\u0627\u0631\u0629|\u0639\u0627\u0647\u0631|\u0639\u0631\u0627\u0629|\u0639\u0627\u0631\u064a|\u067e\u0648\u0631\u0646|\u0633\u06a9\u0633|\u0633\u06cc\u06a9\u0633|\u062c\u0646\u0633\u06cc|\u0641\u062d\u0634\u0627|\u0628\u0631\u0647\u0646\u0647|\u062c\u0646\u0633\u064a\u0629|\u05e4\u05d5\u05e8\u05e0\u05d5|\u05d6\u05e0\u05d5\u05ea|\u05d0\u05d9\u05e8\u05d5\u05d8\u05d9|\u05e2\u05d9\u05e8\u05d5\u05dd|\u05e1\u05e7\u05e1|\u0905\u0936\u094d\u0932\u0940\u0932|\u092a\u094b\u0930\u094d\u0928|\u092a\u0949\u0930\u094d\u0928|\u0938\u0947\u0915\u094d\u0938|\u0935\u0947\u0936\u094d\u092f\u093e|\u0915\u093e\u092e\u0941\u0915|\u0928\u0917\u094d\u0928|\u092f\u094c\u0928|\u09aa\u09b0\u09cd\u09a8|\u09af\u09cc\u09a8|\u09ac\u09c7\u09b6\u09cd\u09af\u09be|\u09a8\u0997\u09cd\u09a8|\u0b86\u0baa\u0bbe\u0b9a|\u0baa\u0bbe\u0bb2\u0bbf\u0baf\u0bb2|\u0bb5\u0bbf\u0baa\u0b9a\u0bcd\u0b9a\u0bbe\u0bb0|\u0ba8\u0bbf\u0bb0\u0bcd\u0bb5\u0bbe\u0ba3|\u0c05\u0c36\u0c4d\u0c32\u0c40\u0c32|\u0c36\u0c43\u0c02\u0c17\u0c3e\u0c30|\u0c35\u0c47\u0c36\u0c4d\u0c2f|\u0e42\u0e1b\u0e4a|\u0e25\u0e32\u0e21\u0e01|\u0e2d\u0e19\u0e32\u0e08\u0e32\u0e23|\u0e40\u0e1e\u0e28\u0e2a\u0e31\u0e21\u0e1e\u0e31\u0e19\u0e18\u0e4c|\u0e42\u0e2a\u0e40\u0e20\u0e13\u0e35|\u0e40\u0e1b\u0e25\u0e37\u0e2d\u0e22|\u0e40\u0e0b\u0e47\u0e01\u0e2a\u0e4c|\u03c0\u03bf\u03c1\u03bd|\u03b5\u03c1\u03c9\u03c4\u03b9\u03ba|\u03c3\u03b5\u03be|\u10de\u10dd\u10e0\u10dc|\u10d4\u10e0\u10dd\u10e2|\u10e1\u10d4\u10e5\u10e1|\u10de\u10e0\u10dd\u10e1\u10e2\u10d8\u10e2\u10e3\u10ea|\u10e8\u10d8\u10e8\u10d5\u10d4\u10da|\u057a\u0578\u057c\u0576|\u0567\u0580\u0578\u057f|\u057d\u0565\u0584\u057d|\u0574\u0561\u0580\u0574\u0576\u0561\u057e\u0561\u0573\u0561\u057c|\u0574\u0565\u0580\u056f|\u12c8\u1232\u1265|\u12dd\u121d\u1275|\u1234\u1270\u129b \u12a0\u12f3\u122a|\u12a5\u122d\u1245\u1295|\u17a2\u17b6\u179f\u17a2\u17b6\u1797\u17b6\u179f|\u1795\u17d2\u179b\u17bc\u179c\u1797\u17c1\u1791|\u1796\u17c1\u179f\u17d2\u1799\u17b6|\u17a2\u17b6\u1780\u17d2\u179a\u17b6\u178f|\u100a\u1005\u103a\u100a\u1019\u103a\u1038|\u101c\u1004\u103a|\u1015\u103c\u100a\u103a\u1037\u1010\u1014\u103a\u1006\u102c/i;
+var T_LOCAL_X=/ወሲባ|ໂປ|ລາມົກ|ຮ່ວມເພດ|ເພດສຳພັນ|ໂສເພນີ|रतिचित्र|संभोग|सम्भोग|பாலுணர்வு|பாலுறவு|فحش|جماع|آمیزش|پورنو|ร่วมเพศ|ลามก|ညစ်ညမ်း|လိင်|სქესობრივ|սեռական|ලිංගික|ലൈംഗിക|പോണോ|ಕಾಮ|ಸಂಭೋಗ|సంభోగం|శృంగార|יחסי מין|ឆ្លូវ|ការរួមភេទ|ភាពអាសអាភាស|πορν|ερωτ|συνουσ/i;
+function localAdult(txt){ return T_EN.test(txt)||T_LOCAL_LATIN.test(txt)||T_LOCAL_SUB.test(txt)||T_LOCAL_X.test(txt); }
+function enAdult(t,d,cats){ if(T_EN.test(t)||T_EN_EXACT.test(t)||T_EN.test(d||'')) return true; for(var i=0;i<(cats||[]).length;i++) if(C_EN.test(cats[i])) return true; return false; }
 function isAdult(title,desc,cats){
-  if(ADULT_T.test(title)||ADULT_T.test(desc||'')) return true;
-  for(var i=0;i<(cats||[]).length;i++) if(ADULT_C.test(cats[i])) return true;
+  if(T_EN_EXACT.test(title)||localAdult(title)||localAdult(desc||'')) return true;
+  for(var i=0;i<(cats||[]).length;i++){ var c=cats[i]; if(C_EN.test(c)||T_LOCAL_LATIN.test(c)||T_LOCAL_SUB.test(c)||T_LOCAL_X.test(c)) return true; }
   return false;
+}
+/* language-independent check: map the article to its English page through the interlanguage link, then test the English title, description and categories */
+var ENC={};
+function enCheck(title){
+  if(WC==='en') return Promise.resolve(false);
+  if(ENC.hasOwnProperty(title)) return Promise.resolve(ENC[title]);
+  return jget(API+'?action=query&format=json&origin=*&redirects=1&prop=langlinks&lllang=en&lllimit=1&titles='+encodeURIComponent(title)).then(function(d){
+    var pages=(d.query&&d.query.pages)||{}, en=null;
+    Object.keys(pages).forEach(function(k){ var ll=pages[k].langlinks; if(ll&&ll[0]) en=ll[0]['*']||ll[0].title; });
+    if(!en) return false;
+    return jget('https://en.wikipedia.org/w/api.php?action=query&format=json&origin=*&redirects=1&prop=categories|description&cllimit=max&clshow=!hidden&titles='+encodeURIComponent(en)).then(function(e){
+      var ps=(e.query&&e.query.pages)||{}, hit=false;
+      Object.keys(ps).forEach(function(k){ var p=ps[k]; var cs=(p.categories||[]).map(function(c){ return catName(c.title); }); if(enAdult(p.title||en,p.description||'',cs)) hit=true; });
+      return hit;
+    });
+  }).then(function(h){ ENC[title]=h; return h; });
 }
 function renderLock(){ var l=locked(); var b=$('lockBtn'); if(!b) return; $('lockClosed').style.display=l?'':'none'; $('lockOpen').style.display=l?'none':''; b.setAttribute('aria-label',l?t('lockL'):t('lockU')); b.title=l?t('lockL'):t('lockU'); }
 /* correct answer first; options are shuffled when shown */
@@ -1638,7 +1668,7 @@ loadState();
       try{ var smc=JSON.parse(localStorage.getItem(smKey)||'null'); if(smc&&smc.m&&Date.now()-smc.at<6048e5) sm=smc.m; }catch(e){}
       var applySeed=function(en,loc){ locMap[en]=loc; var chip=document.getElementById('pkc_'+en.replace(/\W/g,'_')); if(chip) chip.textContent=loc; };
       /* edition has no usable category for this topic: keep the chip (translated label from the language pack) and seed it as a search term instead, so every chip works on every edition */
-      var hideSeed=function(en){ var p=window.I18N&&I18N[LANG]&&I18N[LANG].seeds; var lab=(p&&p[en])||en; termSeed[en]=1; locMap[en]=lab; var chip=document.getElementById('pkc_'+en.replace(/\W/g,'_')); if(chip) chip.textContent=lab; };
+      var hideSeed=function(en){ var p=window.I18N&&I18N[LANG]&&I18N[LANG].seeds; var lab=(p&&p[en])||en; termSeed[en]=1; locMap[en]=(WC==='en'?en:lab); var chip=document.getElementById('pkc_'+en.replace(/\W/g,'_')); if(chip) chip.textContent=lab; };
       var saveMap=function(m){ try{ localStorage.setItem(smKey,JSON.stringify({at:Date.now(),m:m})); }catch(e){} };
       if(sm){ INT_SEED.forEach(function(en){ if(sm[en]) applySeed(en,sm[en]); else if(sm[en]===null) hideSeed(en); }); }
       else jget('https://en.wikipedia.org/w/api.php?action=query&format=json&origin=*&prop=langlinks&llnamespace=14&lllimit=max&lllang='+encodeURIComponent(WC)+'&titles='+encodeURIComponent(INT_SEED.map(function(t){ return 'Category:'+t; }).join('|')))
@@ -1712,11 +1742,17 @@ function bootFeed(){
   }).catch(function(){
     fetchRandomTitle().then(buildArticle).then(function(art){
       state.stack=[art]; state.idx=0; render(art); fillQueue();
-    }).catch(function(){ hideLoading(); toast(t('toastNet')); });
+    }).catch(function(){
+      /* empty or unreachable edition: fall back to its fallback-language wiki (English by default) so the feed never stays blank */
+      window.__bt=(window.__bt||0)+1; if(window.__bt<5) return new Promise(function(r){ setTimeout(r,1800); }).then(bootFeed);
+      if(WC!=='en'&&!window.__fellBack){ window.__fellBack=1; var fb=WFBD[LANG]||'en'; if(fb===WC) fb='en'; WC=fb; HOST='https://'+WC+'.wikipedia.org'; API=HOST+'/w/api.php'; catsC={}; try{ localStorage.removeItem('ws_cur'); }catch(e){} return bootFeed(); }
+      hideLoading(); toast(t('toastNet'));
+    });
   });
 }
 /* fresh profiles wait for the interest picker before the feed is built, so the first articles follow the picks */
 if(!freshProfile) bootFeed();
+window.__ws={extractReader:extractReader,buildArticle:buildArticle,fetchRandomTitle:fetchRandomTitle,isAdult:isAdult,enCheck:enCheck,setHost:function(c){ WC=c; HOST='https://'+c+'.wikipedia.org'; API=HOST+'/w/api.php'; },getHost:function(){ return HOST; },state:state,pickAndBuild:pickAndBuild,locked:locked};
 })();
 </script>
 </body>
