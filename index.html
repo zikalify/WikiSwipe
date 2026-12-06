@@ -138,12 +138,27 @@
   #welcome .row { display:grid; grid-template-columns:repeat(3,1fr); gap:10px 6px; font-size:12px; color:var(--boxrow); margin-bottom:18px; }
   #welcome .row span { display:flex; flex-direction:column; align-items:center; gap:4px; }
   #welcome .row span { display:flex; align-items:center; gap:4px; }
+  #pick { position:fixed; inset:0; z-index:35; background:var(--panelbg); display:none; align-items:center; justify-content:center; padding:20px; }
+  #pick.open { display:flex; }
+  #pick .pkIn { width:min(420px,100%); max-height:100%; display:flex; flex-direction:column; }
+  #pick h2 { margin:0 0 8px; font-size:24px; font-weight:700; }
+  #pick .pkSub { margin:0 0 18px; font-size:14px; line-height:1.5; opacity:.75; }
+  #pkList { display:flex; flex-wrap:wrap; gap:8px; margin:0 0 22px; overflow-y:auto; }
+  #pkList .chip { border:1.5px solid currentColor; border-radius:999px; padding:8px 15px; font-size:14.5px; color:inherit; background:none; cursor:pointer; opacity:.8; }
+  #pkList .chip.on { background:var(--accent); border-color:var(--accent); color:var(--onaccent); opacity:1; }
+  #pkGo { border:0; border-radius:12px; padding:13px 0; width:100%; background:var(--accent); color:var(--onaccent); font-size:16px; font-weight:600; cursor:pointer; flex-shrink:0; }
   #welcome .mi { width:15px; height:15px; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; }
   #welcome button { border:0; border-radius:12px; padding:11px 0; width:100%; background:var(--accent); color:var(--onaccent);
     font-size:15px; font-weight:700; cursor:pointer; }
 </style>
 </head>
 <body>
+<div id="pick"><div class="pkIn">
+  <h2>What are you into?</h2>
+  <p class="pkSub">Pick a few interests and your first articles will follow them. They fade as you read and the app learns what you actually like.</p>
+  <div id="pkList"></div>
+  <button id="pkGo" type="button">Start reading</button>
+</div></div>
 <div id="welcome"><div class="box">
   <h3>Swipe to read</h3>
   <p>Swipe left for the next article, right to go back.</p>
@@ -1110,7 +1125,7 @@ function ovHide(n){
   else if(n==='sh') $('shPanel').className='panel';
   else if(n==='t') $('tPanel').className='panel';
   else if(n==='lg') $('lgPanel').className='panel';
-  else if(n==='lb') hideLb();
+    else if(n==='lb') hideLb();
   else if(n==='welcome') $('welcome').className='';
 }
 function ovOpen(n,showFn){
@@ -1437,6 +1452,7 @@ $('installBtn').addEventListener('click',function(){
 });
 
 /* ---------- init ---------- */
+var freshProfile=false;
 loadState();
 (function(){
   var WELCOME_V='2';
@@ -1450,23 +1466,49 @@ loadState();
     sp.appendChild(document.createTextNode(b.getAttribute('aria-label')||b.title||''));
     wr.appendChild(sp);
   });
+  /* first-use interest picker: full screen before the explainer; seeds are ordinary profile entries and decay like everything else */
+  var INT_SEED=['Science','Technology','History','Geography','Music','Film','Sports','Politics','Visual arts','Literature','Food and drink','Animals','Outer space','Video games','Mathematics','Medicine','Architecture','Religion','Philosophy','Nature'];
+  var picks=[];
+  freshProfile=Object.keys(state.profile).length===0;
+  if(freshProfile) INT_SEED.forEach(function(t){
+    var c=document.createElement('button'); c.type='button'; c.className='chip'; c.textContent=t;
+    c.addEventListener('click',function(){
+      var i=picks.indexOf(t);
+      if(i>-1){ picks.splice(i,1); c.className='chip'; } else { picks.push(t); c.className='chip on'; }
+    });
+    $('pkList').appendChild(c);
+  });
   var seenWelcome=false; try{ seenWelcome=localStorage.getItem('ws_welcomed')===WELCOME_V; }catch(e){}
   var hasState=getCookie(lk('ws_profile'))!==null||state.bookmarks.length>0||state.seenOrder.length>0;
-  if(!seenWelcome){ window.wsOv.open('welcome',function(){ $('welcome').className='open'; }); }
+  var showWelcome=function(){ if(!seenWelcome) window.wsOv.open('welcome',function(){ $('welcome').className='open'; }); };
+  if(freshProfile){
+    /* transient onboarding screen: shown directly, not through the overlay history stack */
+    $('pick').className='open';
+    $('pkGo').addEventListener('click',function(){
+      $('pick').className='';
+      if(picks.length){ bump(picks,6); saveProfile(); }
+      bootFeed();
+      showWelcome();
+    });
+  } else { showWelcome(); }
   var closeW=function(){ window.wsOv.close('welcome'); try{ localStorage.setItem('ws_welcomed',WELCOME_V); }catch(e){} };
   $('welcomeOk').addEventListener('click',closeW);
   $('welcome').addEventListener('click',function(e){ if(e.target===$('welcome')) closeW(); });
 })();
 showLoading();
-setTimeout(fillQueue,300);
-var curTitle=null; try{ curTitle=localStorage.getItem('ws_cur'); }catch(e){}
-(curTitle?buildArticle(curTitle).catch(function(){ return pickAndBuild(false,4); }):pickAndBuild(false,4)).then(function(art){
-  state.stack=[art]; state.idx=0; render(art); fillQueue();
-}).catch(function(){
-  fetchRandomTitle().then(buildArticle).then(function(art){
+function bootFeed(){
+  setTimeout(fillQueue,300);
+  var curTitle=null; try{ curTitle=localStorage.getItem('ws_cur'); }catch(e){}
+  (curTitle?buildArticle(curTitle).catch(function(){ return pickAndBuild(false,4); }):pickAndBuild(false,4)).then(function(art){
     state.stack=[art]; state.idx=0; render(art); fillQueue();
-  }).catch(function(){ hideLoading(); toast('Could not reach Wikipedia'); });
-});
+  }).catch(function(){
+    fetchRandomTitle().then(buildArticle).then(function(art){
+      state.stack=[art]; state.idx=0; render(art); fillQueue();
+    }).catch(function(){ hideLoading(); toast('Could not reach Wikipedia'); });
+  });
+}
+/* fresh profiles wait for the interest picker before the feed is built, so the first articles follow the picks */
+if(!freshProfile) bootFeed();
 })();
 </script>
 </body>
