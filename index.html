@@ -220,7 +220,16 @@ function setCookie(n,v){ document.cookie=n+'='+encodeURIComponent(v)+';path=/;ma
 function getCookie(n){ var m=document.cookie.match(new RegExp('(?:^|; )'+n+'=([^;]*)')); return m?decodeURIComponent(m[1]):null; }
 var SEEN_MAX=5000;
 function loadSeen(){
-  try{ var v=JSON.parse(localStorage.getItem(lk('ws_viewed'))||'[]'); if(Array.isArray(v)) state.viewed=v.slice(-500); }catch(e){}
+  try{ var v=JSON.parse(localStorage.getItem(lk('ws_viewed'))||'null'); if(Array.isArray(v)) state.viewed=v.slice(-500);
+    else if(v===null){
+      /* one-time recovery: history used to include prefetched articles. Scroll positions only exist for
+         articles actually viewed, so seed history with seen titles that have a saved position, in order. */
+      var pos=loadPos();
+      var old=[]; try{ old=JSON.parse(localStorage.getItem(lk('ws_seen'))||'[]'); }catch(e){}
+      state.viewed=old.filter(function(t){ return pos[t]!==undefined; }).slice(-500);
+      try{ localStorage.setItem(lk('ws_viewed'),JSON.stringify(state.viewed)); }catch(e){}
+    }
+  }catch(e){}
   try{ var a=JSON.parse(localStorage.getItem(lk('ws_seen'))||'[]'); if(Array.isArray(a)){ state.seenOrder=a.slice(-SEEN_MAX); a.forEach(function(t){ state.seen[t]=true; }); } }catch(e){}
 }
 function lk(n){ return LANG==='en'?n:n+'_'+LANG; }
@@ -872,6 +881,7 @@ function render(art){
   state.clearing=false; state.shownAt=Date.now(); state.activeMs=0; state.noScroll=false; state.lastTick=Date.now(); state.lastInteract=Date.now(); state.maxDepth=0;
   markSeen(art.title);
   /* history: only articles actually shown, not prefetched queue entries */
+  var vdi=state.viewed.indexOf(art.title); if(vdi>-1) state.viewed.splice(vdi,1);
   state.viewed.push(art.title);
   while(state.viewed.length>500) state.viewed.shift();
   try{ localStorage.setItem(lk('ws_viewed'),JSON.stringify(state.viewed)); }catch(e){}
