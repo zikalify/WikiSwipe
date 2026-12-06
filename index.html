@@ -1008,6 +1008,23 @@ function clearView(){
   aTitle.textContent=''; aDesc.textContent=''; aBody.innerHTML='';
   aHero.removeAttribute('src'); aHero.classList.remove('tr'); aHero.removeAttribute('data-trchk'); aHero.style.display='none'; scroll.scrollTop=0;
 }
+/* system back/swipe-back follows the in-reader history: every article reached by navigation adds a history entry, back steps to the previous article, and only the first article exits the app */
+var histIdx=0, fromPop=false;
+try{ history.replaceState({ws:1,i:0},''); }catch(e){}
+function histSync(){
+  if(fromPop) return;
+  if(state.idx>histIdx){ try{ history.pushState({ws:1,i:state.idx},''); }catch(e){} histIdx=state.idx; }
+  else if(state.idx<histIdx){ histIdx=state.idx; try{ history.replaceState({ws:1,i:state.idx},''); }catch(e){} }
+}
+window.addEventListener('popstate',function(e){
+  var i=(e.state&&e.state.ws&&typeof e.state.i==='number')?e.state.i:0;
+  if(typeof LB!=='undefined'&&LB&&LB.open){ closeLb(); try{ history.pushState({ws:1,i:histIdx},''); }catch(x){} return; }
+  if(i===state.idx){ histIdx=i; return; }
+  if(i<0||i>=state.stack.length){ histIdx=state.idx; try{ history.replaceState({ws:1,i:state.idx},''); }catch(x){} return; }
+  applyDwell(); histIdx=i; fromPop=true; state.idx=i;
+  try{ render(state.stack[i]); }catch(x){}
+  fromPop=false;
+});
 function render(art){
   aHero.removeAttribute('src'); aHero.classList.remove('tr'); aHero.removeAttribute('data-trchk');
   aTitle.textContent=art.title;
@@ -1042,6 +1059,7 @@ function render(art){
   hideLoading();
   try{ localStorage.setItem('ws_cur',art.title); }catch(e){}
   startRestore(art.title);
+  histSync();
 }
 /* ---------- scroll progress, saved per article ---------- */
 var POS_MAX=300, posTimer=0, restoreTimers=[];
@@ -1149,6 +1167,7 @@ function goNext(surprise){
 }
 function goBack(){
   if(state.busy||state.idx<=0) return;
+  if(histIdx>0&&histIdx===state.idx){ history.back(); return; }
   applyDwell();
   state.idx--; render(state.stack[state.idx]);
 }
