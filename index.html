@@ -87,20 +87,6 @@
   #bmPanel.open, #hPanel.open, #shPanel.open, #tPanel.open, #lgPanel.open { display:flex; }
   #bmPanel h2, #hPanel h2, #shPanel h2, #tPanel h2, #lgPanel h2 { margin:0 0 12px; font-size:18px; display:flex; justify-content:space-between; align-items:center; }
   #bmList, #hList, #tList, #lgList { overflow-y:auto; flex:1; }
-  #lockBtn { position:fixed; top:calc(10px + env(safe-area-inset-top)); right:10px; z-index:16; }
-  #gate { position:fixed; inset:0; z-index:40; display:none; align-items:center; justify-content:center;
-    background:var(--scrim); -webkit-backdrop-filter:blur(6px); backdrop-filter:blur(6px); }
-  #gate.open { display:flex; }
-  #gate .box { width:min(320px,calc(100% - 48px)); background:linear-gradient(160deg,var(--box1),var(--box2)); color:var(--boxink);
-    border:1px solid var(--demoline); border-radius:22px; padding:24px 20px 16px;
-    box-shadow:0 18px 50px var(--boxshadow); }
-  #gate h3 { margin:0; font-size:17px; font-weight:700; }
-  #gate .gq { font-size:15px; line-height:1.45; margin:12px 0 14px; }
-  #gate .gopt { display:block; width:100%; text-align:start; margin:0 0 8px; padding:11px 12px; border-radius:12px;
-    border:1px solid var(--demoline); background:transparent; color:inherit; font-size:14px; cursor:pointer; }
-  #gate .gopt:active { transform:scale(.97); }
-  #gate .gnote { font-size:12px; color:var(--boxdim); margin-top:2px; }
-  #gate .gclose { margin-top:12px; background:none; border:0; color:var(--boxdim); font-size:13px; cursor:pointer; padding:4px 0; }
   #lgSearch { width:100%; box-sizing:border-box; padding:10px 12px; margin:0 0 8px; border-radius:10px; border:1px solid var(--line2); background:transparent; color:inherit; font-size:15px; }
   .lgItem { display:flex; width:100%; justify-content:space-between; align-items:baseline; gap:10px; padding:11px 6px; background:none; border:0; border-bottom:1px solid var(--line2); color:inherit; font-size:15px; cursor:pointer; text-align:start; }
   .lgItem.on .lgL { font-weight:700; }
@@ -164,6 +150,10 @@
   #welcome .mi { width:15px; height:15px; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; }
   #welcome button { border:0; border-radius:12px; padding:11px 0; width:100%; background:var(--accent); color:var(--onaccent);
     font-size:15px; font-weight:700; cursor:pointer; }
+  #aTitle,#aDesc,#aBody { -webkit-user-select:text; user-select:text; -webkit-touch-callout:default; }
+  #aBody a.wl { color:inherit; text-decoration:underline; text-decoration-style:dotted; text-decoration-color:var(--dim); text-decoration-thickness:1px; text-underline-offset:2px; cursor:pointer; -webkit-tap-highlight-color:transparent; }
+  #aBody a.xl { color:var(--dim); text-decoration:underline; text-underline-offset:2px; word-break:break-word; }
+  #aBody ul.xlist { padding-inline-start:1.2em; }
 </style>
 </head>
 <body>
@@ -201,14 +191,6 @@
   <button id="shareBtn" class="rbtn" type="button" title="Share" aria-label="Share"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="18" cy="5" r="2.6"/><circle cx="6" cy="12" r="2.6"/><circle cx="18" cy="19" r="2.6"/><path d="M8.3 10.8l7.4-4.4M8.3 13.2l7.4 4.4"/></svg></button>
   <button id="installBtn" class="rbtn" type="button" title="Install app" aria-label="Install app"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5v12"/><path d="M7 11l5 5 5-5"/><path d="M5 20.5h14"/></svg></button>
 </div>
-<button id="lockBtn" class="rbtn" type="button" title="Adult topics: locked" aria-label="Adult topics locked"><svg id="lockClosed" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10.5" width="14" height="9.5" rx="2"/><path d="M8 10.5V7.5a4 4 0 0 1 8 0v3"/></svg><svg id="lockOpen" viewBox="0 0 24 24" aria-hidden="true" style="display:none"><rect x="5" y="10.5" width="14" height="9.5" rx="2"/><path d="M8 10.5V7.5a4 4 0 0 1 7.8-1.4"/></svg></button>
-<div id="gate"><div class="box">
-  <h3>Adults only</h3>
-  <div class="gq" id="gateQ"></div>
-  <div id="gateOpts"></div>
-  <div class="gnote" id="gateNote"></div>
-  <button class="gclose" id="gateClose" type="button">Cancel</button>
-</div></div>
 <div id="hPanel" class="panel">
   <h2>History <button id="hClose" class="iconbtn" type="button">&#10005;</button></h2>
   <div id="hList"></div>
@@ -235,8 +217,25 @@
 <script>
 /* per-language UI packs: only the selected edition's pack downloads (English is inline below) */
 (function(){
-  var l='en'; try{ l=localStorage.getItem('ws_lang')||'en'; }catch(e){}
-  if(l!=='en'&&/^[a-z][a-z0-9-]{0,11}$/.test(l)) { var PM={"aa":0,"ab":0,"ace":0,"ady":0,"af":0,"ak":0,"alt":0,"am":0,"ami":0,"an":0,"ang":0,"anp":0,"ar":0,"arc":0,"ary":1,"arz":1,"as":1,"ast":1,"atj":1,"av":1,"avk":1,"awa":1,"ay":1,"az":1,"azb":1,"ba":1,"ban":1,"bar":1,"bbc":2,"bcl":2,"bdr":2,"be":2,"be-tarask":2,"bew":2,"bg":2,"bh":2,"bjn":2,"blk":2,"bm":2,"bn":2,"bo":2,"bpy":2,"br":3,"bs":3,"btm":3,"bug":3,"bxr":3,"ca":3,"cbk-zam":3,"cdo":3,"ce":3,"ceb":3,"ch":3,"ckb":3,"co":3,"crh":3,"cs":4,"csb":4,"cu":4,"cv":4,"cy":4,"da":4,"de":4,"din":4,"diq":4,"dsb":4,"dtp":4,"dty":4,"dv":4,"dz":4,"ee":5,"el":5,"eml":5,"eo":5,"es":5,"et":5,"eu":5,"ext":5,"fa":5,"fat":5,"ff":5,"fi":5,"fj":5,"fo":5,"fon":6,"fr":6,"frp":6,"frr":6,"fur":6,"fy":6,"ga":6,"gag":6,"gan":6,"gcr":6,"gd":6,"gl":6,"glk":6,"gn":6,"gom":7,"gor":7,"got":7,"gsw":7,"gu":7,"guc":7,"guw":7,"gv":7,"ha":7,"hak":7,"haw":7,"he":7,"hi":7,"hif":7,"hr":8,"hsb":8,"ht":8,"hu":8,"hy":8,"hyw":8,"ia":8,"iba":8,"id":8,"ie":8,"ig":8,"ii":8,"ilo":8,"inh":8,"io":9,"is":9,"it":9,"iu":9,"ja":9,"jam":9,"jbo":9,"jv":9,"ka":9,"kaa":9,"kab":9,"kbd":9,"kbp":9,"kg":9,"kge":10,"ki":10,"kj":10,"kk":10,"kl":10,"km":10,"kn":10,"knc":10,"ko":10,"koi":10,"kr":10,"krc":10,"ks":10,"ksh":10,"ku":11,"kv":11,"ky":11,"la":11,"lad":11,"lb":11,"lbe":11,"lez":11,"lfn":11,"lg":11,"li":11,"lij":11,"lld":11,"lmo":11,"ln":12,"lo":12,"lrc":12,"lt":12,"ltg":12,"lv":12,"lzh":12,"mad":12,"mag":12,"mai":12,"map-bms":12,"mdf":12,"mg":12,"mh":12,"mhr":13,"mi":13,"min":13,"mk":13,"ml":13,"mn":13,"mni":13,"mnw":13,"mos":13,"mr":13,"mrj":13,"ms":13,"mt":13,"mwl":13,"my":14,"myv":14,"mzn":14,"nah":14,"nan":14,"nap":14,"nds":14,"nds-nl":14,"ne":14,"new":14,"nia":14,"nl":14,"nn":14,"no":14,"nov":15,"nqo":15,"nr":15,"nrm":15,"nso":15,"ny":15,"oc":15,"olo":15,"om":15,"or":15,"os":15,"pa":15,"pag":15,"pam":15,"pap":16,"pcd":16,"pdc":16,"pfl":16,"pi":16,"pl":16,"pms":16,"pnb":16,"pnt":16,"ppl":16,"ps":16,"pt":16,"pwn":16,"qu":16,"rki":17,"rm":17,"rmy":17,"rn":17,"ro":17,"roa-tara":17,"rsk":17,"ru":17,"rue":17,"rup":17,"rw":17,"sa":17,"sah":17,"sat":17,"sc":18,"scn":18,"sd":18,"se":18,"sg":18,"sgs":18,"sh":18,"shi":18,"shn":18,"si":18,"simple":18,"sk":18,"skr":18,"sl":18,"sm":19,"smn":19,"sn":19,"so":19,"sq":19,"sr":19,"srn":19,"ss":19,"st":19,"stq":19,"su":19,"sv":19,"sw":19,"syl":19,"szl":20,"szy":20,"ta":20,"tay":20,"tcy":20,"tdd":20,"te":20,"tet":20,"tg":20,"th":20,"ti":20,"tig":20,"tk":20,"tl":20,"tly":21,"tn":21,"to":21,"tpi":21,"tr":21,"trv":21,"ts":21,"tt":21,"tum":21,"tw":21,"ty":21,"tyv":21,"udm":21,"ug":21,"uk":22,"ur":22,"uz":22,"ve":22,"vec":22,"vep":22,"vi":22,"vls":22,"vo":22,"vro":22,"wa":22,"war":22,"wo":22,"wuu":22,"xal":23,"xh":23,"xmf":23,"yi":23,"yo":23,"yue":23,"za":23,"zea":23,"zgh":23,"zh":23,"zu":23}; if(PM[l]!==undefined) document.write('<script src="i18n/p'+PM[l]+'.js"><\/script>'); }
+  /* first load only: no stored choice yet, so use the device's first supported language (navigator.languages); English otherwise. Any later pick in the language panel is stored and always wins. */
+  var PM={"aa":0,"ab":0,"ace":0,"ady":0,"af":0,"ak":0,"alt":0,"am":0,"ami":0,"an":0,"ang":0,"anp":0,"ar":0,"arc":0,"ary":1,"arz":1,"as":1,"ast":1,"atj":1,"av":1,"avk":1,"awa":1,"ay":1,"az":1,"azb":1,"ba":1,"ban":1,"bar":1,"bbc":2,"bcl":2,"bdr":2,"be":2,"be-tarask":2,"bew":2,"bg":2,"bh":2,"bjn":2,"blk":2,"bm":2,"bn":2,"bo":2,"bpy":2,"br":3,"bs":3,"btm":3,"bug":3,"bxr":3,"ca":3,"cbk-zam":3,"cdo":3,"ce":3,"ceb":3,"ch":3,"ckb":3,"co":3,"crh":3,"cs":4,"csb":4,"cu":4,"cv":4,"cy":4,"da":4,"de":4,"din":4,"diq":4,"dsb":4,"dtp":4,"dty":4,"dv":4,"dz":4,"ee":5,"el":5,"eml":5,"eo":5,"es":5,"et":5,"eu":5,"ext":5,"fa":5,"fat":5,"ff":5,"fi":5,"fj":5,"fo":5,"fon":6,"fr":6,"frp":6,"frr":6,"fur":6,"fy":6,"ga":6,"gag":6,"gan":6,"gcr":6,"gd":6,"gl":6,"glk":6,"gn":6,"gom":7,"gor":7,"got":7,"gsw":7,"gu":7,"guc":7,"guw":7,"gv":7,"ha":7,"hak":7,"haw":7,"he":7,"hi":7,"hif":7,"hr":8,"hsb":8,"ht":8,"hu":8,"hy":8,"hyw":8,"ia":8,"iba":8,"id":8,"ie":8,"ig":8,"ii":8,"ilo":8,"inh":8,"io":9,"is":9,"it":9,"iu":9,"ja":9,"jam":9,"jbo":9,"jv":9,"ka":9,"kaa":9,"kab":9,"kbd":9,"kbp":9,"kg":9,"kge":10,"ki":10,"kj":10,"kk":10,"kl":10,"km":10,"kn":10,"knc":10,"ko":10,"koi":10,"kr":10,"krc":10,"ks":10,"ksh":10,"ku":11,"kv":11,"ky":11,"la":11,"lad":11,"lb":11,"lbe":11,"lez":11,"lfn":11,"lg":11,"li":11,"lij":11,"lld":11,"lmo":11,"ln":12,"lo":12,"lrc":12,"lt":12,"ltg":12,"lv":12,"lzh":12,"mad":12,"mag":12,"mai":12,"map-bms":12,"mdf":12,"mg":12,"mh":12,"mhr":13,"mi":13,"min":13,"mk":13,"ml":13,"mn":13,"mni":13,"mnw":13,"mos":13,"mr":13,"mrj":13,"ms":13,"mt":13,"mwl":13,"my":14,"myv":14,"mzn":14,"nah":14,"nan":14,"nap":14,"nds":14,"nds-nl":14,"ne":14,"new":14,"nia":14,"nl":14,"nn":14,"no":14,"nov":15,"nqo":15,"nr":15,"nrm":15,"nso":15,"ny":15,"oc":15,"olo":15,"om":15,"or":15,"os":15,"pa":15,"pag":15,"pam":15,"pap":16,"pcd":16,"pdc":16,"pfl":16,"pi":16,"pl":16,"pms":16,"pnb":16,"pnt":16,"ppl":16,"ps":16,"pt":16,"pwn":16,"qu":16,"rki":17,"rm":17,"rmy":17,"rn":17,"ro":17,"roa-tara":17,"rsk":17,"ru":17,"rue":17,"rup":17,"rw":17,"sa":17,"sah":17,"sat":17,"sc":18,"scn":18,"sd":18,"se":18,"sg":18,"sgs":18,"sh":18,"shi":18,"shn":18,"si":18,"simple":18,"sk":18,"skr":18,"sl":18,"sm":19,"smn":19,"sn":19,"so":19,"sq":19,"sr":19,"srn":19,"ss":19,"st":19,"stq":19,"su":19,"sv":19,"sw":19,"syl":19,"szl":20,"szy":20,"ta":20,"tay":20,"tcy":20,"tdd":20,"te":20,"tet":20,"tg":20,"th":20,"ti":20,"tig":20,"tk":20,"tl":20,"tly":21,"tn":21,"to":21,"tpi":21,"tr":21,"trv":21,"ts":21,"tt":21,"tum":21,"tw":21,"ty":21,"tyv":21,"udm":21,"ug":21,"uk":22,"ur":22,"uz":22,"ve":22,"vec":22,"vep":22,"vi":22,"vls":22,"vo":22,"vro":22,"wa":22,"war":22,"wo":22,"wuu":22,"xal":23,"xh":23,"xmf":23,"yi":23,"yo":23,"yue":23,"za":23,"zea":23,"zgh":23,"zh":23,"zu":23};
+  function detectLang(){
+    var ls=[]; try{ ls=(navigator.languages&&navigator.languages.length)?navigator.languages:[navigator.language]; }catch(e){}
+    var AL={fil:'tl',iw:'he','in':'id',ji:'yi',jw:'jv',mo:'ro',nb:'no',sh:'sh'};
+    for(var i=0;i<ls.length;i++){
+      var t=String(ls[i]||'').toLowerCase().replace(/_/g,'-'), p=t.split('-'), b=p[0], c;
+      if(!b) continue;
+      if(b==='en') return 'en';
+      if(b==='zh'){ c=(p.indexOf('yue')>-1)?'yue':(p.indexOf('classical')>-1)?'lzh':(p.indexOf('nan')>-1||p.join('-').indexOf('min-nan')>-1)?'nan':'zh'; }
+      else if(b==='be'&&p.indexOf('tarask')>-1) c='be-tarask';
+      else c=AL[b]||b;
+      if(PM[c]!==undefined) return c;
+    }
+    return 'en';
+  }
+  var l=null; try{ l=localStorage.getItem('ws_lang'); }catch(e){}
+  if(l===null){ l=detectLang(); try{ localStorage.setItem('ws_lang',l); }catch(e){} }
+  if(l&&l!=='en'&&/^[a-z][a-z0-9-]{0,11}$/.test(l)&&PM[l]!==undefined) document.write('<script src="i18n/p'+PM[l]+'.js"><\/script>');
 })();
 </script>
 <div id="toast"></div>
@@ -362,7 +361,7 @@ var API=HOST+'/w/api.php';
 var RTL={'ar':1,'arc':1,'ary':1,'arz':1,'azb':1,'bcc':1,'bqi':1,'ckb':1,'dv':1,'fa':1,'glk':1,'he':1,'khw':1,'ks':1,'ku':1,'mzn':1,'nqo':1,'pnb':1,'ps':1,'sd':1,'ug':1,'ur':1,'yi':1};
 function isRtl(l){ return !!RTL[String(l||'').split('-')[0]]; }
 /* ---------- UI strings: English inline as fallback; per-language packs in i18n.js override per key ---------- */
-var EN_I18N={pickH:'What are you into?',pickSub:'Pick a few interests and your first articles will follow them. They fade as you read and the app learns what you actually like.',pkGo:'Start reading',welH:'Swipe to read',welP:'Swipe left for the next article, right to go back.',welOk:'Got it',loading:'Finding an article...',gateH:'Adults only',gateClose:'Cancel',gateNote:'Question {i} of {n} - answer all {n} to unlock',hH:'History',bmH:'Bookmarks',tH:'Contents',lgH:'Language',shH:'Share',lgPh:'Search languages',lgNone:'No matching language',lgLoading:'Loading languages\u2026',bmEmpty:'No bookmarks yet. Tap the bookmark button on an article.',hEmpty:'Nothing viewed yet.',tEmpty:'This article has no sections.',showMore:'Show more ({n} older)',copyLink:'Copy link',toastCopy:'Link copied',toastCopyFail:'Could not copy, long-press the link above',toastBm:'Bookmarked',toastBmOff:'Bookmark removed',toastSaveBm:'Could not save bookmarks',toastLoad:'Could not load that article',toastNet:'Could not reach Wikipedia',toastAdult:'Adult topics are locked',toastUnlocked:'Unlocked - all topics allowed',toastLocked:'Locked - adult topics hidden',toastWrong:'Wrong answer - still locked',lockL:'Adult topics: locked',lockU:'Adult topics: unlocked',lbTap:'Tap for full quality',lbLoading:'loading HD\u2026',railStar:'Bookmark',railStarT:'Bookmark this article',railBm:'Bookmarks',railHis:'History',railToc:'Contents',railLg:'Language',railShare:'Share',railInstall:'Install app'};
+var EN_I18N={pickH:'What are you into?',pickSub:'Pick a few interests and your first articles will follow them. They fade as you read and the app learns what you actually like.',pkGo:'Start reading',welH:'Swipe to read',welP:'Swipe left for the next article, right to go back.',welOk:'Got it',loading:'Finding an article...',hH:'History',bmH:'Bookmarks',tH:'Contents',lgH:'Language',shH:'Share',lgPh:'Search languages',lgNone:'No matching language',lgLoading:'Loading languages\u2026',bmEmpty:'No bookmarks yet. Tap the bookmark button on an article.',hEmpty:'Nothing viewed yet.',tEmpty:'This article has no sections.',showMore:'Show more ({n} older)',copyLink:'Copy link',toastCopy:'Link copied',toastCopyFail:'Could not copy, long-press the link above',toastBm:'Bookmarked',toastBmOff:'Bookmark removed',toastSaveBm:'Could not save bookmarks',toastLoad:'Could not load that article',toastNet:'Could not reach Wikipedia',lbTap:'Tap for full quality',lbLoading:'loading HD\u2026',railStar:'Bookmark',railStarT:'Bookmark this article',railBm:'Bookmarks',railHis:'History',railToc:'Contents',railLg:'Language',railShare:'Share',railInstall:'Install app'};
 function t(k){ var m=(window.I18N&&I18N[LANG])||null; return (m&&m[k])||EN_I18N[k]||k; }
 function tn(k,s){ var r=t(k); Object.keys(s||{}).forEach(function(x){ r=r.split('{'+x+'}').join(s[x]); }); return r; }
 function applyI18N(){
@@ -370,7 +369,6 @@ function applyI18N(){
   document.documentElement.lang=LANG;
   var pk=$('pick'); pk.querySelector('h2').textContent=t('pickH'); pk.querySelector('.pkSub').textContent=t('pickSub'); $('pkGo').textContent=t('pkGo');
   var w=$('welcome'); w.querySelector('h3').textContent=t('welH'); w.querySelector('p').textContent=t('welP'); $('welcomeOk').textContent=t('welOk');
-  $('gate').querySelector('h3').textContent=t('gateH'); $('gateClose').textContent=t('gateClose');
   $('loading').lastElementChild.textContent=t('loading');
   $('hPanel').querySelector('h2').childNodes[0].nodeValue=t('hH')+' ';
   $('bmPanel').querySelector('h2').childNodes[0].nodeValue=t('bmH')+' ';
@@ -379,9 +377,8 @@ function applyI18N(){
   $('shPanel').querySelector('h2').childNodes[0].nodeValue=t('shH')+' ';
   $('lgSearch').placeholder=t('lgPh');
   [['star','railStar','railStarT'],['bmBtn','railBm'],['hisBtn','railHis'],['tocBtn','railToc'],['lgBtn','railLg'],['shareBtn','railShare'],['installBtn','railInstall']].forEach(function(x){ var b=$(x[0]); if(!b) return; b.setAttribute('aria-label',t(x[1])); b.title=t(x[2]||x[1]); });
-  renderLock();
 }
-var lastRL=0, REJ={}, INF={};
+var lastRL=0, REJ={}, INF={}, TAPOPEN=false;
 function tfetch(url){
   var nf=function(r){ if(r&&r.status===429) lastRL=Date.now(); return r; };
   if(!window.AbortController) return fetch(url).then(nf);
@@ -522,6 +519,7 @@ function cleanTable(t){
         if(m) keep.style='background:'+m[1];
       }
     }
+    if(tg==='A'&&e.getAttribute('data-t')){ keep['class']='wl'; keep['data-t']=e.getAttribute('data-t'); keep['role']='link'; }
     Array.prototype.slice.call(e.attributes).forEach(function(a){ e.removeAttribute(a.name); });
     Object.keys(keep).forEach(function(k){ e.setAttribute(k,keep[k]); });
   });
@@ -558,7 +556,55 @@ function extractReader(html,heroUrl){
     var w=parseInt(im.getAttribute('width')||'0',10), h=parseInt(im.getAttribute('height')||'0',10);
     if(w&&h&&w<=24&&h<=24) im.remove();
   });
-  doc.querySelectorAll('a').forEach(function(a){ a.replaceWith.apply(a,a.childNodes); });
+  /* external links section: found by content, not by its (per-language) heading. A late section whose list items are mostly external links, with no reference markup, moves to the bottom. */
+  var extHtml='';
+  function isExt(a){ var h=a.getAttribute('href')||''; return /(^|\s)mw:ExtLink(\s|$)/.test(a.getAttribute('rel')||'')||/(^|\s)external(\s|$)/.test(a.className||'')||/^(https?:)?\/\//i.test(h); }
+  var HN=''; try{ HN=new URL(HOST).hostname.toLowerCase(); }catch(e){}
+  var NSRE=/^(file|image|media|category|special|help|template|wikipedia|portal|talk|user|draft|module|mediawiki|project|wp|w|commons|d|wikt|c|s|q|b|n|v|m|meta):/i;
+  /* a link to a Wikipedia page: {t:title} for this edition, {o:1} for another edition, null for anything else */
+  function linkInfo(a){
+    var h=a.getAttribute('href')||'', m=h.match(/^\.\/([^#?]+)/)||h.match(/^\/wiki\/([^#?]+)/), host='';
+    if(!m){ var m2=h.match(/^(?:https?:)?\/\/([^\/]+)\/wiki\/([^#?]+)/i); if(m2){ host=m2[1].toLowerCase(); m=[0,m2[2]]; } else { var m3=h.match(/^(?:https?:)?\/\/([^\/]+)\//i); if(m3&&/\.wikipedia\.org$/i.test(m3[1])) return {o:1}; return null; } }
+    if(host&&host!==HN&&host!==HN.replace('.wikipedia.','.m.wikipedia.')) return /\.wikipedia\.org$/.test(host)?{o:1}:null;
+    var ti=''; try{ ti=decodeURIComponent(m[1]).replace(/_/g,' '); }catch(e){ return null; }
+    if(!ti||NSRE.test(ti)) return null;
+    if(/^:?[a-z]{2,3}(-[a-z]+)*:/.test(ti)&&!/\s/.test(ti.split(':')[0])&&ti.split(':')[0].length<=12&&/^:/.test(ti)) return {o:1};
+    return {t:ti};
+  }
+  function wAnchor(a,ti){ var wl=doc.createElement('a'); wl.className='wl'; wl.setAttribute('data-t',ti); wl.setAttribute('role','link'); wl.textContent=a.textContent; return wl; }
+  function xAnchor(a,into){ var h=a.getAttribute('href')||''; if(h.indexOf('//')===0) h='https:'+h; var n=doc.createElement('a'); n.className='xl'; n.setAttribute('href',h); n.setAttribute('target','_blank'); n.setAttribute('rel','noopener noreferrer'); n.textContent=a.textContent; return n; }
+  (function(){
+    var h2s=[].slice.call(doc.body.querySelectorAll('h2')); var cand=null;
+    h2s.slice(-3).forEach(function(h){
+      var sec=h.closest('section'); var box=doc.createElement('div'); var sibs=[];
+      if(sec&&sec.querySelectorAll('h2').length===1){ box=sec; }
+      else { var n=h.nextElementSibling; while(n&&n.tagName!=='H2'){ sibs.push(n); n=n.nextElementSibling; } sibs.forEach(function(x){ box.appendChild(x.cloneNode(true)); }); }
+      if(box.querySelector('ol.references,.mw-references,.reflist,li[id^="cite_note"]')) return;
+      var lis=[].slice.call(box.querySelectorAll('li')).filter(function(li){ return !li.parentElement.closest('li'); });
+      if(lis.length<1) return;
+      var good=lis.filter(function(li){ var a=li.querySelector('a'); return a&&isExt(a); });
+      if(good.length<1||good.length<lis.length*0.6) return;
+      cand={h:h,sec:sec&&sec.querySelectorAll('h2').length===1?sec:null,lis:good,sibs:sibs};
+    });
+    if(!cand) return;
+    var ul=doc.createElement('ul'); ul.className='xlist';
+    cand.lis.slice(0,15).forEach(function(li){
+      var c=li.cloneNode(true);
+      c.querySelectorAll('a').forEach(function(a){ var li2=a.querySelector('img')?null:linkInfo(a); if(li2&&li2.t) a.replaceWith(wAnchor(a,li2.t)); else if(!li2&&isExt(a)&&!a.querySelector('img')) a.replaceWith(xAnchor(a)); else a.replaceWith.apply(a,a.childNodes); });
+      c.querySelectorAll('ul,ol,img,sup,style').forEach(function(x){ x.remove(); });
+      ul.appendChild(c);
+    });
+    var ht=(cand.h.textContent||'').replace(/\[[^\]]*\]/g,'').trim();
+    if(ul.children.length&&ht) extHtml='<h2>'+ht.replace(/</g,'&lt;')+'</h2>'+ul.outerHTML;
+    if(extHtml){ if(cand.sec) cand.sec.remove(); else { var n2=cand.h.nextElementSibling; var rm=[cand.h]; while(n2&&n2.tagName!=='H2'){ rm.push(n2); n2=n2.nextElementSibling; } rm.forEach(function(x){ x.remove(); }); } }
+  })();
+  /* internal links stay as tappable spans of text that open that article in the same edition; everything else becomes plain text */
+  doc.querySelectorAll('a').forEach(function(a){
+    var info=null;
+    if(!a.querySelector('img')&&!a.closest('sup,.reference,.mw-ref')&&!/(^|\s)(new|mw-file-description|mw-selflink)(\s|$)/.test(a.className||'')&&(a.textContent||'').trim()) info=linkInfo(a);
+    if(info&&info.t){ var wl=wAnchor(a,info.t); while(wl.firstChild) wl.removeChild(wl.firstChild); while(a.firstChild) wl.appendChild(a.firstChild); a.replaceWith(wl); }
+    else a.replaceWith.apply(a,a.childNodes);
+  });
   /* PCS lazy-image placeholders: span[data-src] stands in for an img until hydrated */
   doc.querySelectorAll('span[data-src]').forEach(function(s){
     var src=(s.getAttribute('data-src')||'').split('?')[0];
@@ -620,6 +666,7 @@ function extractReader(html,heroUrl){
     out.push('<'+tag.toLowerCase()+'>'+el.innerHTML+'</'+tag.toLowerCase()+'>');
   }
   while(out.length&&/^<h[234]>/.test(out[out.length-1])) out.pop();
+  if(extHtml) out.push(extHtml);
   return out.join('');
 }
 
@@ -637,25 +684,24 @@ function stripDupDesc(body,desc){
   return body;
 }
 function buildArticle(title,requireUnseen){
+  var tap=TAPOPEN;
   title=String(title).replace(/_/g,' ');
   var orig=title;
   return Promise.all([fetchSummary(title).catch(function(){return null;}),
                       fetchHtml(title).catch(function(){return null;}),
-                      fetchCategories(title).catch(function(){return [];}),
-                      (locked()?enCheck(title).catch(function(){return false;}):Promise.resolve(false))])
+                      fetchCategories(title).catch(function(){return [];})])
   .then(function(rs){
-    var sum=rs[0], html=rs[1], cats=rs[2], enHit=rs[3];
-    if(sum&&sum.type==='disambiguation'){ REJ[title]=1; throw new Error('dab'); }
+    var sum=rs[0], html=rs[1], cats=rs[2];
+    if(!tap&&sum&&sum.type==='disambiguation'){ REJ[title]=1; throw new Error('dab'); }
     if(!html) throw new Error('nohtml');
     /* resolve redirects to the canonical title, so an alias of an already-seen article counts as seen */
     var canon=(sum&&sum.titles&&(sum.titles.canonical||sum.titles.normalized));
     if(canon) title=String(canon).replace(/_/g,' ');
     if(requireUnseen&&state.seen[title]){ REJ[orig]=1; throw new Error('seen'); }
-    if(locked()&&(enHit||isAdult(title,(sum&&sum.description)||'',cats)||isAdult(orig,'',[]))){ REJ[orig]=1; REJ[title]=1; throw new Error('adult'); }
     var body=extractReader(html,(sum&&sum.thumbnail&&sum.thumbnail.source)||'');
     var desc=(sum&&sum.description)||'';
     body=stripDupDesc(body,desc);
-    if(body.replace(/<[^>]+>/g,'').trim().length<300){ REJ[title]=1; throw new Error('thin'); }
+    if(!tap&&body.replace(/<[^>]+>/g,'').trim().length<300){ REJ[title]=1; throw new Error('thin'); }
     return {
       title:title,
       desc:desc,
@@ -945,95 +991,7 @@ function pickAndBuild(surprise,tries){
   });
 }
 
-/* ---------- adult-content padlock, top right. Locked by default: adult topics filtered. ----------
-   Unlocking passes a short adult-knowledge gate, all local: no account, no data leaves the device.
-   Honest limits: Wikipedia has no age ratings, so the filter blocks by category and keyword signals and
-   will both miss some adult articles and over-block some innocent ones. The gate stops young children
-   and casual taps; a determined teenager could answer or guess it (1 in 64 by luck per attempt), and a
-   child reading over a parent's shoulder sees the unlocked state. Nothing local-only can truly prove
-   adulthood. One property helps: because locked is the default, clearing site data or opening a fresh
-   browser resets to locked, the safer state, not the weaker one. */
-try{ localStorage.removeItem('ws_kids'); }catch(e){}
-function locked(){ try{ return localStorage.getItem('ws_unlock')!=='1'; }catch(e){ return true; } }
-var T_EN=/\b(porn\w*|hentai|erotic\w*|erotism|nudes?|nudity|nudists?|nudism|fetish\w*|orgasm\w*|masturbat\w*|ejaculat\w*|dildos?|strippers?|striptease|brothels?|prostitut\w*|escort (?:services?|agenc\w+|girls?)|onlyfans|playboy|sex (?:tapes?|films?|toys?|shops?|scandals?|work\w*|positions?|acts?|offenders?|trafficking|slave\w*|dolls?|industry|crimes?|symbols?|education|videos?)|sexual\w*|sexuality|sexting|bdsm|bondage|kama sutra|cunnilingus|fellatio|oral sex|anal sex|genitals?|genitalia|vagina|penis|clitoris|vulva|incest|rape|rapist|pedophil\w*|paedophil\w*|intercourse|pussy|bukkake|gangbang|sex)\b/i;
-var T_EN_EXACT=/^(sex|sexual intercourse|sex organs?|sex position|sexual intercourse|coitus|copulation)$/i;
-var C_EN=/\b(porn\w*|erotic\w*|hentai|nudity|nudism|naturism|nude (?:art|photography|sculptures?|paintings?|models?|beaches|in)|fetish\w*|prostitut\w*|sex (?:work\w*|industry|crimes?|offenders?|trafficking|positions?|acts?|toys?|symbols?|education|scandals?|and the law)|sexual\w*|sexuality|strip clubs?|stripteas\w*|strippers?|bdsm|brothels?|adult (?:films?|entertainment|videos?|models?)|masturbat\w*|sex organs?|genitalia|incest|rape|pedophil\w*|paedophil\w*)\b|^sex$/i;
-var T_LOCAL_LATIN=/(?:^|[^\p{L}])(?:porn\w*|erot\w*|hentai|sex(?:ual\w*|uell\w*|ualit\w*|o|e|y)?(?!\p{L})|sesso|seks\w*|prostitu\w*|fetich\w*|fetisch\w*|nudis\w*|nudit\w*|desnud\w*|masturba\w*|bdsm|pornograf\w*|ponograf\w*|khi\u00eau d\u00e2m|m\u1ea1i d\u00e2m|t\u00ecnh d\u1ee5c|bugil|cabul|telanjang|fahi\u015fe|\u00e7\u0131plak|ngono|ukahaba)/iu;
-var T_LOCAL_SUB=/\u30dd\u30eb\u30ce|\u30a8\u30ed|\u30a2\u30c0\u30eb\u30c8|\u6027\u884c\u70ba|\u6027\u4ea4|\u58f2\u6625|\u98a8\u4fd7|\u30cc\u30fc\u30c9|\u308f\u3044\u305b\u3064|\u731f\u891d|\u30bb\u30c3\u30af\u30b9|\u8272\u60c5|\u60c5\u8272|\u6deb|\u6027\u884c\u4e3a|\u5356\u6deb|\u8ce3\u6deb|\u5993|\u88f8\u4f53|\u88f8\u9ad4|\u6027\u611b|\u6027\u7231|\u8131\u8863\u821e|\u812b\u8863\u821e|\ud3ec\ub974\ub178|\uc5d0\ub85c|\uc131\ud589\uc704|\uc131\uad50|\ub9e4\ucd98|\uc131\ub9e4\ub9e4|\ub204\ub4dc|\uc74c\ub780|\uc57c\ub3d9|\uc12d\uc2a4|\u043f\u043e\u0440\u043d|\u044d\u0440\u043e\u0442|\u0435\u0440\u043e\u0442|\u0441\u0435\u043a\u0441|\u043f\u0440\u043e\u0441\u0442\u0438\u0442\u0443|\u043e\u0431\u043d\u0430\u0436\u0451\u043d\u043d|\u043e\u0431\u043d\u0430\u0436\u0435\u043d\u043d|\u0444\u0435\u0442\u0438\u0448|\u043c\u0430\u0441\u0442\u0443\u0440\u0431|\u0431\u0434\u0441\u043c|\u0625\u0628\u0627\u062d|\u0627\u0628\u0627\u062d|\u062f\u0639\u0627\u0631\u0629|\u0639\u0627\u0647\u0631|\u0639\u0631\u0627\u0629|\u0639\u0627\u0631\u064a|\u067e\u0648\u0631\u0646|\u0633\u06a9\u0633|\u0633\u06cc\u06a9\u0633|\u062c\u0646\u0633\u06cc|\u0641\u062d\u0634\u0627|\u0628\u0631\u0647\u0646\u0647|\u062c\u0646\u0633\u064a\u0629|\u05e4\u05d5\u05e8\u05e0\u05d5|\u05d6\u05e0\u05d5\u05ea|\u05d0\u05d9\u05e8\u05d5\u05d8\u05d9|\u05e2\u05d9\u05e8\u05d5\u05dd|\u05e1\u05e7\u05e1|\u0905\u0936\u094d\u0932\u0940\u0932|\u092a\u094b\u0930\u094d\u0928|\u092a\u0949\u0930\u094d\u0928|\u0938\u0947\u0915\u094d\u0938|\u0935\u0947\u0936\u094d\u092f\u093e|\u0915\u093e\u092e\u0941\u0915|\u0928\u0917\u094d\u0928|\u092f\u094c\u0928|\u09aa\u09b0\u09cd\u09a8|\u09af\u09cc\u09a8|\u09ac\u09c7\u09b6\u09cd\u09af\u09be|\u09a8\u0997\u09cd\u09a8|\u0b86\u0baa\u0bbe\u0b9a|\u0baa\u0bbe\u0bb2\u0bbf\u0baf\u0bb2|\u0bb5\u0bbf\u0baa\u0b9a\u0bcd\u0b9a\u0bbe\u0bb0|\u0ba8\u0bbf\u0bb0\u0bcd\u0bb5\u0bbe\u0ba3|\u0c05\u0c36\u0c4d\u0c32\u0c40\u0c32|\u0c36\u0c43\u0c02\u0c17\u0c3e\u0c30|\u0c35\u0c47\u0c36\u0c4d\u0c2f|\u0e42\u0e1b\u0e4a|\u0e25\u0e32\u0e21\u0e01|\u0e2d\u0e19\u0e32\u0e08\u0e32\u0e23|\u0e40\u0e1e\u0e28\u0e2a\u0e31\u0e21\u0e1e\u0e31\u0e19\u0e18\u0e4c|\u0e42\u0e2a\u0e40\u0e20\u0e13\u0e35|\u0e40\u0e1b\u0e25\u0e37\u0e2d\u0e22|\u0e40\u0e0b\u0e47\u0e01\u0e2a\u0e4c|\u03c0\u03bf\u03c1\u03bd|\u03b5\u03c1\u03c9\u03c4\u03b9\u03ba|\u03c3\u03b5\u03be|\u10de\u10dd\u10e0\u10dc|\u10d4\u10e0\u10dd\u10e2|\u10e1\u10d4\u10e5\u10e1|\u10de\u10e0\u10dd\u10e1\u10e2\u10d8\u10e2\u10e3\u10ea|\u10e8\u10d8\u10e8\u10d5\u10d4\u10da|\u057a\u0578\u057c\u0576|\u0567\u0580\u0578\u057f|\u057d\u0565\u0584\u057d|\u0574\u0561\u0580\u0574\u0576\u0561\u057e\u0561\u0573\u0561\u057c|\u0574\u0565\u0580\u056f|\u12c8\u1232\u1265|\u12dd\u121d\u1275|\u1234\u1270\u129b \u12a0\u12f3\u122a|\u12a5\u122d\u1245\u1295|\u17a2\u17b6\u179f\u17a2\u17b6\u1797\u17b6\u179f|\u1795\u17d2\u179b\u17bc\u179c\u1797\u17c1\u1791|\u1796\u17c1\u179f\u17d2\u1799\u17b6|\u17a2\u17b6\u1780\u17d2\u179a\u17b6\u178f|\u100a\u1005\u103a\u100a\u1019\u103a\u1038|\u101c\u1004\u103a|\u1015\u103c\u100a\u103a\u1037\u1010\u1014\u103a\u1006\u102c/i;
-var T_LOCAL_X=/ወሲባ|ໂປ|ລາມົກ|ຮ່ວມເພດ|ເພດສຳພັນ|ໂສເພນີ|रतिचित्र|संभोग|सम्भोग|பாலுணர்வு|பாலுறவு|فحش|جماع|آمیزش|پورنو|ร่วมเพศ|ลามก|ညစ်ညမ်း|လိင်|სქესობრივ|սեռական|ලිංගික|ലൈംഗിക|പോണോ|ಕಾಮ|ಸಂಭೋಗ|సంభోగం|శృంగార|יחסי מין|ឆ្លូវ|ការរួមភេទ|ភាពអាសអាភាស|πορν|ερωτ|συνουσ/i;
-function localAdult(txt){ return T_EN.test(txt)||T_LOCAL_LATIN.test(txt)||T_LOCAL_SUB.test(txt)||T_LOCAL_X.test(txt); }
-function enAdult(t,d,cats){ if(T_EN.test(t)||T_EN_EXACT.test(t)||T_EN.test(d||'')) return true; for(var i=0;i<(cats||[]).length;i++) if(C_EN.test(cats[i])) return true; return false; }
-function isAdult(title,desc,cats){
-  if(T_EN_EXACT.test(title)||localAdult(title)||localAdult(desc||'')) return true;
-  for(var i=0;i<(cats||[]).length;i++){ var c=cats[i]; if(C_EN.test(c)||T_LOCAL_LATIN.test(c)||T_LOCAL_SUB.test(c)||T_LOCAL_X.test(c)) return true; }
-  return false;
-}
-/* language-independent check: map the article to its English page through the interlanguage link, then test the English title, description and categories */
-var ENC={};
-function enCheck(title){
-  if(WC==='en') return Promise.resolve(false);
-  if(ENC.hasOwnProperty(title)) return Promise.resolve(ENC[title]);
-  return jget(API+'?action=query&format=json&origin=*&redirects=1&prop=langlinks&lllang=en&lllimit=1&titles='+encodeURIComponent(title)).then(function(d){
-    var pages=(d.query&&d.query.pages)||{}, en=null;
-    Object.keys(pages).forEach(function(k){ var ll=pages[k].langlinks; if(ll&&ll[0]) en=ll[0]['*']||ll[0].title; });
-    if(!en) return false;
-    return jget('https://en.wikipedia.org/w/api.php?action=query&format=json&origin=*&redirects=1&prop=categories|description&cllimit=max&clshow=!hidden&titles='+encodeURIComponent(en)).then(function(e){
-      var ps=(e.query&&e.query.pages)||{}, hit=false;
-      Object.keys(ps).forEach(function(k){ var p=ps[k]; var cs=(p.categories||[]).map(function(c){ return catName(c.title); }); if(enAdult(p.title||en,p.description||'',cs)) hit=true; });
-      return hit;
-    });
-  }).then(function(h){ ENC[title]=h; return h; });
-}
-function renderLock(){ var l=locked(); var b=$('lockBtn'); if(!b) return; $('lockClosed').style.display=l?'':'none'; $('lockOpen').style.display=l?'none':''; b.setAttribute('aria-label',l?t('lockL'):t('lockU')); b.title=l?t('lockL'):t('lockU'); }
-/* correct answer first; options are shuffled when shown */
-var GATE_Q=[
-  {q:'What does a mortgage pay for?',a:['A home','A weekly food shop','A phone contract','A bus pass']},
-  {q:'On a loan, what does APR stand for?',a:['Annual percentage rate','Average price ratio','Automatic payment receipt','Added personal risk']},
-  {q:'Which document do you sign to rent a home from a landlord?',a:['A lease','A receipt','A boarding pass','A prescription']},
-  {q:'What is a tax return?',a:['A yearly report of your income sent to the tax office','A refund from a shop','A type of savings account','A fine for a late library book']},
-  {q:'What does a credit score measure?',a:['How reliably someone repays borrowed money','How much cash they carry','Their exam results','Their shopping points']},
-  {q:'What is a will?',a:['A document saying who inherits your things when you die','A note from a doctor','A work contract','A kind of bank card']},
-  {q:'What is a pension?',a:['Money saved to live on after you stop working','A student loan','A lottery prize','A phone bill']},
-  {q:'What does car insurance mainly pay for?',a:['Damage and injuries from crashes','Fuel','Car washes','Parking permits']},
-  {q:'What does a payslip show?',a:['Your wages and the tax taken from them','Your exam grades','Your holiday dates','Your bank card number']},
-  {q:'What is interest on a savings account?',a:['Extra money the bank pays you for keeping savings','A monthly fee you pay the bank','A type of coin','A shop discount']},
-  {q:'Which of these is an alcoholic drink?',a:['Stout','Squash','Milkshake','Ovaltine']},
-  {q:'What does a notary do?',a:['Witnesses and certifies signatures on legal documents','Delivers parcels','Repairs boilers','Drives ambulances']},
-  {q:'What is a jury?',a:['A group of citizens who decide a verdict in court','A panel of sports judges','A street repair committee','A school board']},
-  {q:'When renting a flat, what is the deposit?',a:['Money held in case you damage the property','The first month of a phone plan','A key-cutting fee','A payment for the removal van']},
-  {q:'What can a lender repossess if mortgage payments stop?',a:['The home','The car','The television','The garden shed']}
-];
-var gateSet=[], gateIdx=0;
-function gateAsk(){
-  var g=gateSet[gateIdx];
-  $('gateQ').textContent=g.q;
-  $('gateNote').textContent=tn('gateNote',{i:gateIdx+1,n:gateSet.length});
-  var opts=g.a.slice();
-  for(var i=opts.length-1;i>0;i--){ var j=Math.floor(Math.random()*(i+1)),t=opts[i];opts[i]=opts[j];opts[j]=t; }
-  var wr=$('gateOpts'); wr.innerHTML='';
-  opts.forEach(function(o){
-    var b=document.createElement('button'); b.type='button'; b.className='gopt'; b.textContent=o;
-    b.addEventListener('click',function(){
-      if(o===g.a[0]){ gateIdx++;
-        if(gateIdx>=gateSet.length){ $('gate').className=''; try{ localStorage.setItem('ws_unlock','1'); }catch(e){} renderLock(); toast(t('toastUnlocked')); fillQueue(); }
-        else gateAsk();
-      } else { $('gate').className=''; toast(t('toastWrong')); }
-    });
-    wr.appendChild(b);
-  });
-}
-function openGate(){
-  var pool=((window.I18N&&I18N[LANG]&&I18N[LANG].gate&&I18N[LANG].gate.length>=3)?I18N[LANG].gate:GATE_Q).slice();
-  for(var i=pool.length-1;i>0;i--){ var j=Math.floor(Math.random()*(i+1)),t=pool[i];pool[i]=pool[j];pool[j]=t; }
-  gateSet=pool.slice(0,3); gateIdx=0;
-  $('gate').className='open'; gateAsk();
-}
-$('lockBtn').addEventListener('click',function(){
-  if(locked()) openGate();
-  else { try{ localStorage.removeItem('ws_unlock'); }catch(e){} renderLock(); toast(t('toastLocked')); }
-});
-$('gateClose').addEventListener('click',function(){ $('gate').className=''; });
-renderLock();
+try{ localStorage.removeItem('ws_unlock'); localStorage.removeItem('ws_kids'); }catch(e){}
 
 /* ---------- rendering & nav ---------- */
 function showLoading(msg){ loading.style.display='flex'; loading.lastElementChild.textContent=msg||t('loading'); }
@@ -1211,7 +1169,7 @@ function openTitle(t,panel){
     state.stack=state.stack.slice(0,state.idx+1);
     state.stack.push(art); state.idx++;
     render(art); state.busy=false;
-  }).catch(function(e){ state.busy=false; hideLoading(); toast(e&&e.message==='adult'?t('toastAdult'):t('toastLoad')); });
+  }).catch(function(e){ state.busy=false; hideLoading(); toast(t('toastLoad')); });
 }
 function fillList(list,panel,titles,emptyMsg,limit){
   list.innerHTML='';
@@ -1516,6 +1474,23 @@ lb.addEventListener('pointerup',lbUp);
 lb.addEventListener('pointercancel',lbUp);
 lb.addEventListener('wheel',function(e){ e.preventDefault(); lbZoomAt(e.clientX,e.clientY,LB.s*(e.deltaY<0?1.2:1/1.2)); lbApply(false); },{passive:false});
 document.addEventListener('keydown',function(e){ if(e.key==='Escape'&&LB.open) closeLb(); });
+/* tapping an in-article link: internal ones open that article in the reader, external ones open in a new tab. A swipe, scroll or text selection that starts on a link is never a tap. */
+function hasSel(){ try{ var g=window.getSelection(); return !!(g&&!g.isCollapsed&&String(g).length>0); }catch(e){ return false; } }
+function openLink(ti){
+  if(state.busy) return;
+  applyDwell(); state.busy=true; showLoading(); TAPOPEN=true;
+  buildArticle(ti).then(function(art){ TAPOPEN=false;
+    state.stack=state.stack.slice(0,state.idx+1);
+    state.stack.push(art); state.idx++;
+    render(art); state.busy=false;
+  }).catch(function(){ TAPOPEN=false; state.busy=false; hideLoading(); toast(t('toastLoad')); });
+}
+card.addEventListener('click',function(e){
+  var a=e.target&&e.target.closest&&e.target.closest('#aBody a.wl,#aBody a.xl'); if(!a) return;
+  var tap=imgDown&&Math.hypot(e.clientX-imgDown.x,e.clientY-imgDown.y)<=10&&Date.now()-imgDown.t<=600&&!hasSel();
+  if(!tap){ e.preventDefault(); return; }
+  if(a.classList.contains('wl')){ e.preventDefault(); openLink(a.getAttribute('data-t')); }
+},true);
 /* tapping an article image opens it; a swipe or scroll that starts on an image does not */
 var imgDown=null;
 card.addEventListener('pointerdown',function(e){ imgDown={x:e.clientX,y:e.clientY,t:Date.now()}; },true);
@@ -1589,7 +1564,8 @@ function dragStart(x,y){ sx=x; sy=y; dx=0; drag=true; lock=null; card.style.tran
 function dragMove(x,y,e){
   if(!drag) return;
   var ddx=x-sx, ddy=y-sy;
-  if(lock===null && (Math.abs(ddx)>8||Math.abs(ddy)>8)) lock=Math.abs(ddx)>Math.abs(ddy)?'h':'v';
+  if(lock===null && hasSel()) return;
+  if(lock===null){ var ax=Math.abs(ddx), ay=Math.abs(ddy); if(ay>12&&ax<ay*2.2) lock='v'; else if(ax>26&&ax>ay*2.5) lock='h'; }
   if(lock!=='h') return;
   if(e&&e.cancelable) e.preventDefault();
   dx=ddx; card.style.transform='translateX('+dx+'px)';
@@ -1602,9 +1578,30 @@ function dragEnd(){
   dx=0; lock=null;
 }
 function inScrollTable(t){ var w=t&&t.closest&&t.closest('.tw,pre'); return !!(w&&w.scrollWidth>w.clientWidth+2); }
-card.addEventListener('touchstart',function(e){ if(inScrollTable(e.target)) return; dragStart(e.touches[0].clientX,e.touches[0].clientY); },{passive:true});
-card.addEventListener('touchmove',function(e){ dragMove(e.touches[0].clientX,e.touches[0].clientY,e); },{passive:false});
-card.addEventListener('touchend',dragEnd);
+/* a swipe that starts on a sideways-scrolling table scrolls the table first; once the table is at its end in that direction, the same gesture (or the next one) swipes the article */
+var tblEl=null, tblX=0;
+function tblCanScroll(el,step){
+  var max=el.scrollWidth-el.clientWidth, sl=el.scrollLeft, rtl=false; try{ rtl=getComputedStyle(el).direction==='rtl'; }catch(e){}
+  if(!rtl) return step<0 ? sl<max-1 : sl>1;
+  return step<0 ? sl<-1 : sl>-max+1;
+}
+card.addEventListener('touchstart',function(e){
+  var x=e.touches[0].clientX, y=e.touches[0].clientY;
+  dragStart(x,y);
+  tblEl=inScrollTable(e.target)?e.target.closest('.tw,pre'):null; tblX=x;
+},{passive:true});
+card.addEventListener('touchmove',function(e){
+  var x=e.touches[0].clientX, y=e.touches[0].clientY;
+  if(tblEl){
+    var step=x-tblX; tblX=x;
+    if(step===0) return;
+    if(tblCanScroll(tblEl,step)){ sx=x; sy=y; dx=0; lock=null; return; }
+    tblEl=null; sx=x; sy=y; dx=0; lock=null;
+  }
+  dragMove(x,y,e);
+},{passive:false});
+card.addEventListener('touchend',function(){ tblEl=null; dragEnd(); });
+card.addEventListener('touchcancel',function(){ tblEl=null; if(drag){ drag=false; card.style.transition='transform .22s ease'; card.style.transform='translateX(0)'; dx=0; lock=null; } });
 /* swipes that START on the rail buttons still swipe the card; a tap (no horizontal drag) still activates the button */
 (function(){ var rl=$('rail'); if(!rl) return; var railSwipe=false;
   rl.addEventListener('touchstart',function(e){ railSwipe=false; if(inScrollTable(e.target)) return; dragStart(e.touches[0].clientX,e.touches[0].clientY); },{passive:true});
@@ -1752,7 +1749,7 @@ function bootFeed(){
 }
 /* fresh profiles wait for the interest picker before the feed is built, so the first articles follow the picks */
 if(!freshProfile) bootFeed();
-window.__ws={extractReader:extractReader,buildArticle:buildArticle,fetchRandomTitle:fetchRandomTitle,isAdult:isAdult,enCheck:enCheck,setHost:function(c){ WC=c; HOST='https://'+c+'.wikipedia.org'; API=HOST+'/w/api.php'; },getHost:function(){ return HOST; },state:state,pickAndBuild:pickAndBuild,locked:locked};
+window.__ws={extractReader:extractReader,buildArticle:buildArticle,fetchRandomTitle:fetchRandomTitle,setHost:function(c){ WC=c; HOST='https://'+c+'.wikipedia.org'; API=HOST+'/w/api.php'; },getHost:function(){ return HOST; },state:state,pickAndBuild:pickAndBuild};
 })();
 </script>
 </body>
