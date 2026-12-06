@@ -82,11 +82,15 @@
     padding-bottom:calc(10px + env(safe-area-inset-bottom));
     position:fixed; left:0; right:0; bottom:0; background:var(--bg); z-index:10; }
   nav .iconbtn { flex:1; max-width:200px; font-size:14px; padding:12px; }
-  #bmPanel, #hPanel, #shPanel, #tPanel { position:fixed; inset:0; background:var(--panelbg); z-index:20; display:none;
+  #bmPanel, #hPanel, #shPanel, #tPanel, #lgPanel { position:fixed; inset:0; background:var(--panelbg); z-index:20; display:none;
     flex-direction:column; padding:16px; padding-top:calc(16px + env(safe-area-inset-top)); }
-  #bmPanel.open, #hPanel.open, #shPanel.open, #tPanel.open { display:flex; }
-  #bmPanel h2, #hPanel h2, #shPanel h2, #tPanel h2 { margin:0 0 12px; font-size:18px; display:flex; justify-content:space-between; align-items:center; }
-  #bmList, #hList, #tList { overflow-y:auto; flex:1; }
+  #bmPanel.open, #hPanel.open, #shPanel.open, #tPanel.open, #lgPanel.open { display:flex; }
+  #bmPanel h2, #hPanel h2, #shPanel h2, #tPanel h2, #lgPanel h2 { margin:0 0 12px; font-size:18px; display:flex; justify-content:space-between; align-items:center; }
+  #bmList, #hList, #tList, #lgList { overflow-y:auto; flex:1; }
+  #lgSearch { width:100%; box-sizing:border-box; padding:10px 12px; margin:0 0 8px; border-radius:10px; border:1px solid var(--line2); background:transparent; color:inherit; font-size:15px; }
+  .lgItem { display:flex; width:100%; justify-content:space-between; align-items:baseline; gap:10px; padding:11px 6px; background:none; border:0; border-bottom:1px solid var(--line2); color:inherit; font-size:15px; cursor:pointer; text-align:start; }
+  .lgItem.on .lgL { font-weight:700; }
+  .lgE { opacity:.55; font-size:12px; flex-shrink:0; }
   .bmItem { padding:12px 10px; border-bottom:1px solid var(--line2); cursor:pointer; font-size:15px; }
   #shPanel a.bmItem { display:block; color:var(--ink); text-decoration:none; }
   #shUrl { color:var(--dim); font-size:13px; word-break:break-all; padding:0 10px 10px; }
@@ -163,6 +167,7 @@
   <button id="bmBtn" class="rbtn" type="button" title="Saved articles" aria-label="Saved articles"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h6a1 1 0 0 1 1 1v15l-4-3-4 3V5a1 1 0 0 1 1-1z"/><path d="M14.5 7h6.5M14.5 12h6.5M14.5 17h6.5"/></svg></button>
   <button id="hisBtn" class="rbtn" type="button" title="History" aria-label="History"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 12a8.5 8.5 0 1 0 2.6-6.1"/><path d="M3 4.5v4.5h4.5"/><path d="M12 7.5V12l3 2"/></svg></button>
   <button id="tocBtn" class="rbtn" type="button" title="Contents" aria-label="Contents"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 6h11M9.5 12h11M9.5 18h11"/><circle cx="4.5" cy="6" r="1.1"/><circle cx="4.5" cy="12" r="1.1"/><circle cx="4.5" cy="18" r="1.1"/></svg></button>
+  <button id="lgBtn" class="rbtn" type="button" title="Language" aria-label="Language"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c-4.8 5.5-4.8 11.5 0 17 4.8-5.5 4.8-11.5 0-17"/></svg></button>
   <button id="shareBtn" class="rbtn" type="button" title="Share" aria-label="Share"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="18" cy="5" r="2.6"/><circle cx="6" cy="12" r="2.6"/><circle cx="18" cy="19" r="2.6"/><path d="M8.3 10.8l7.4-4.4M8.3 13.2l7.4 4.4"/></svg></button>
   <button id="installBtn" class="rbtn" type="button" title="Install app" aria-label="Install app"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5v12"/><path d="M7 11l5 5 5-5"/><path d="M5 20.5h14"/></svg></button>
 </div>
@@ -177,6 +182,11 @@
 <div id="tPanel" class="panel">
   <h2>Contents <button id="tClose" class="iconbtn" type="button">&#10005;</button></h2>
   <div id="tList"></div>
+</div>
+<div id="lgPanel" class="panel">
+  <h2>Language <button id="lgClose" class="iconbtn" type="button">&#10005;</button></h2>
+  <input id="lgSearch" type="search" placeholder="Search languages" autocomplete="off">
+  <div id="lgList"></div>
 </div>
 <div id="shPanel" class="panel">
   <h2>Share <button id="shClose" class="iconbtn" type="button">&#10005;</button></h2>
@@ -193,7 +203,7 @@ var card=$('card'), scroll=$('articleScroll'), loading=$('loading'),
     aTitle=$('aTitle'), aDesc=$('aDesc'), aHero=$('aHero'), aBody=$('aBody'),
     star=$('star');
 
-var state={stack:[],idx:-1,profile:{},profileTs:{},terms:{},termsTs:{},famScores:{},famTs:{},recentCats:[],recentFams:[],recentTerms:[],recentQueries:[],bookmarks:[],shownAt:0,maxDepth:0,noScroll:false,activeMs:0,lastTick:0,lastInteract:0,noDepthUntil:0,restoring:false,seen:{},seenOrder:[],queue:[],filling:0,busy:false};
+var state={stack:[],idx:-1,profile:{},profileTs:{},terms:{},termsTs:{},famScores:{},famTs:{},recentCats:[],recentFams:[],recentTerms:[],recentQueries:[],bookmarks:[],shownAt:0,maxDepth:0,noScroll:false,activeMs:0,lastTick:0,lastInteract:0,noDepthUntil:0,restoring:false,seen:{},seenOrder:[],viewed:[],queue:[],filling:0,busy:false};
 /* ---------- recommendation tuning (all knobs in one place) ---------- */
 var DECAY_CAT_DAYS=7;    /* genre-level categories: slow fade */
 var DECAY_TERM_DAYS=1;   /* trend-like keywords and names: fast fade */
@@ -209,18 +219,20 @@ function setCookie(n,v){ document.cookie=n+'='+encodeURIComponent(v)+';path=/;ma
 function getCookie(n){ var m=document.cookie.match(new RegExp('(?:^|; )'+n+'=([^;]*)')); return m?decodeURIComponent(m[1]):null; }
 var SEEN_MAX=5000;
 function loadSeen(){
-  try{ var a=JSON.parse(localStorage.getItem('ws_seen')||'[]'); if(Array.isArray(a)){ state.seenOrder=a.slice(-SEEN_MAX); a.forEach(function(t){ state.seen[t]=true; }); } }catch(e){}
+  try{ var v=JSON.parse(localStorage.getItem(lk('ws_viewed'))||'[]'); if(Array.isArray(v)) state.viewed=v.slice(-500); }catch(e){}
+  try{ var a=JSON.parse(localStorage.getItem(lk('ws_seen'))||'[]'); if(Array.isArray(a)){ state.seenOrder=a.slice(-SEEN_MAX); a.forEach(function(t){ state.seen[t]=true; }); } }catch(e){}
 }
+function lk(n){ return LANG==='en'?n:n+'_'+LANG; }
 function markSeen(t){
   if(state.seen[t]) return;
   state.seen[t]=true; state.seenOrder.push(t);
   while(state.seenOrder.length>SEEN_MAX){ delete state.seen[state.seenOrder.shift()]; }
-  try{ localStorage.setItem('ws_seen',JSON.stringify(state.seenOrder)); }catch(e){}
+  try{ localStorage.setItem(lk('ws_seen'),JSON.stringify(state.seenOrder)); }catch(e){}
 }
 function loadState(){
   loadSeen();
   try{
-    var po=JSON.parse(getCookie('ws_profile')||'{}')||{};
+    var po=JSON.parse(getCookie(lk('ws_profile'))||'{}')||{};
     if(po.s){ state.profile=po.s; state.profileTs=po.t||{}; state.terms=po.w||{}; state.termsTs=po.wt||{}; state.famScores=po.f||{}; state.famTs=po.ft||{}; }
     else { state.profile=po; state.profileTs={}; }
   }catch(e){ state.profile={}; state.profileTs={}; }
@@ -231,7 +243,7 @@ function loadState(){
   if(state.seenOrder.some(function(t){ return t.indexOf('_')>-1; })){
     state.seenOrder=state.seenOrder.map(fixU);
     state.seen={}; state.seenOrder.forEach(function(t){ state.seen[t]=true; });
-    try{ localStorage.setItem('ws_seen',JSON.stringify(state.seenOrder)); }catch(e){}
+    try{ localStorage.setItem(lk('ws_seen'),JSON.stringify(state.seenOrder)); }catch(e){}
   }
   /* drop structural mega-categories from profiles saved before they were filtered */
   Object.keys(state.profile).forEach(function(k){ if(CAT_BAD.test(k)){ delete state.profile[k]; delete state.profileTs[k]; } });
@@ -282,12 +294,17 @@ function saveProfile(){
   var fp={},fpTs={};
   fe.slice(0,FAM_MAX).forEach(function(e){ fp[e[0]]=Math.round(e[1]*100)/100; fpTs[e[0]]=state.famTs[e[0]]||nowD; });
   state.profile=pruned; state.profileTs=prunedTs; state.terms=tp; state.termsTs=tpTs; state.famScores=fp; state.famTs=fpTs;
-  setCookie('ws_profile',JSON.stringify({s:pruned,t:prunedTs,w:tp,wt:tpTs,f:fp,ft:fpTs}));
+  setCookie(lk('ws_profile'),JSON.stringify({s:pruned,t:prunedTs,w:tp,wt:tpTs,f:fp,ft:fpTs}));
 }
 function saveBookmarks(){ try{ localStorage.setItem('ws_bm',JSON.stringify(state.bookmarks)); }catch(e){ toast('Could not save bookmarks'); } }
 
 /* ---------- wikipedia api ---------- */
-var API='https://en.wikipedia.org/w/api.php';
+var LANG='en'; try{ LANG=localStorage.getItem('ws_lang')||'en'; }catch(e){}
+if(!/^[a-z][a-z0-9-]{0,11}$/.test(LANG)) LANG='en';
+var HOST='https://'+LANG+'.wikipedia.org';
+var API=HOST+'/w/api.php';
+var RTL={'ar':1,'arc':1,'ary':1,'arz':1,'azb':1,'bcc':1,'bqi':1,'ckb':1,'dv':1,'fa':1,'glk':1,'he':1,'khw':1,'ks':1,'ku':1,'mzn':1,'nqo':1,'pnb':1,'ps':1,'sd':1,'ug':1,'ur':1,'yi':1};
+function isRtl(l){ return !!RTL[String(l||'').split('-')[0]]; }
 var lastRL=0, REJ={}, INF={};
 function tfetch(url){
   var nf=function(r){ if(r&&r.status===429) lastRL=Date.now(); return r; };
@@ -344,11 +361,11 @@ function okTitle(t){
   return !REJ[t] && !INF[t] && !/^(List|Lists|Index|Outline|Timeline|Glossary) of /i.test(t) && !/\(disambiguation\)$/i.test(t) && t.indexOf(':')===-1;
 }
 function fetchSummary(title){
-  return tfetch('https://en.wikipedia.org/api/rest_v1/page/summary/'+encodeURIComponent(title))
+  return tfetch(HOST+'/api/rest_v1/page/summary/'+encodeURIComponent(title))
     .then(function(r){ if(!r.ok) throw new Error('sum'); return r.json(); });
 }
 function fetchHtml(title){
-  return tfetch('https://en.wikipedia.org/api/rest_v1/page/mobile-html/'+encodeURIComponent(title))
+  return tfetch(HOST+'/api/rest_v1/page/mobile-html/'+encodeURIComponent(title))
     .then(function(r){ if(!r.ok) throw new Error('html'); return r.text(); });
 }
 var catsC={};
@@ -422,15 +439,31 @@ function cleanTable(t){
   var h=c.outerHTML;
   return {html:'<div class="tw">'+h+'</div>', words:txt.split(' ').length};
 }
-function extractReader(html){
+function imgKey(u){
+  try{ u=decodeURIComponent(u); }catch(e){}
+  u=u.split('?')[0];
+  var f=u.substring(u.lastIndexOf('/')+1).replace(/^\d+px-/,'');
+  f=f.replace(/\.(svg|tiff?|gif|ogv|webm)\.(png|jpe?g|webp)$/i,'.$1');
+  return f.toLowerCase();
+}
+function extractReader(html,heroUrl){
+  var heroK=heroUrl?imgKey(heroUrl):'';
+  var seenImgs={}; if(heroK) seenImgs[heroK]=1;
   var doc=new DOMParser().parseFromString(html,'text/html');
   doc.querySelectorAll('table.infobox,table.navbox,table.ambox,table.metadata,table.sidebar,table.vertical-navbox,table.mbox-small,table.tmbox,table.cmbox,table.plainlinks.metadata,table.noprint,table.navbar,table.mw-collapsible.navbox-inner,table[role="presentation"],table.toc,.toc,style,script,link,meta,.infobox,.navbox,.hatnote,.metadata,.ambox,sup.reference,sup.mw-ref,.mw-ref,.reference,a[href*="#cite_note"],a[href*="#cite_ref"],[role="doc-noteref"],.mw-reflink-text,sup.Inline-Template,span.Inline-Template,.Inline-Template,.mw-editsection,.shortdescription,.mw-empty-elt,.noprint,.gallerybox,.reflist,.reference-list,.refbegin,.mw-references-wrap,.citation,.printfooter,.catlinks,.mw-authority-control').forEach(function(e){ e.remove(); });
+  doc.querySelectorAll('style,link,span.mw-empty-elt,.mw-editsection').forEach(function(x){ x.remove(); });
+  /* tiny inline icons (public-domain icons, padlocks, audio glyphs): noise in a reader */
+  doc.querySelectorAll('img').forEach(function(im){
+    var w=parseInt(im.getAttribute('width')||'0',10), h=parseInt(im.getAttribute('height')||'0',10);
+    if(w&&h&&w<=24&&h<=24) im.remove();
+  });
   doc.querySelectorAll('a').forEach(function(a){ a.replaceWith.apply(a,a.childNodes); });
   /* PCS lazy-image placeholders: span[data-src] stands in for an img until hydrated */
   doc.querySelectorAll('span[data-src]').forEach(function(s){
     var src=(s.getAttribute('data-src')||'').split('?')[0];
     if(src.indexOf('//')===0) src='https:'+src;
     if(src.indexOf('http')!==0) return;
+    if(seenImgs[imgKey(src)]){ s.remove(); return; }
     var img=doc.createElement('img');
     img.setAttribute('src',src);
     var m=src.match(/\/(\d+)px-[^\/]*$/);
@@ -460,6 +493,7 @@ function extractReader(html){
       if(!src||src.indexOf('http')!==0) continue;
       var w=parseInt(el.getAttribute('width')||'0',10);
       if(w&&w<80) continue;
+      var ik=imgKey(src); if(seenImgs[ik]) continue; seenImgs[ik]=1;
       if(imgs>=12) continue;
       imgs++;
       out.push('<img loading="lazy" crossorigin="anonymous" src="'+src.replace(/"/g,'&quot;')+'" alt="">');
@@ -473,6 +507,8 @@ function extractReader(html){
       continue;
     }
     var txt=(el.textContent||'').trim();
+    /* attribution/licence boilerplate templates ("This article incorporates public domain material from ...") */
+    if(/^(this|parts of this)\s+(article|section|page|list|entry|table|paragraph)\s+(incorporates|contains|includes|is based|draws|uses|is derived)/i.test(txt)) continue;
     if(txt.length<2) continue;
     if(tag==='P'&&txt.length<40) continue;
     words+=txt.split(/\s+/).length;
@@ -510,7 +546,7 @@ function buildArticle(title,requireUnseen){
     var canon=(sum&&sum.titles&&(sum.titles.canonical||sum.titles.normalized));
     if(canon) title=String(canon).replace(/_/g,' ');
     if(requireUnseen&&state.seen[title]){ REJ[orig]=1; throw new Error('seen'); }
-    var body=extractReader(html);
+    var body=extractReader(html,(sum&&sum.thumbnail&&sum.thumbnail.source)||'');
     var desc=(sum&&sum.description)||'';
     body=stripDupDesc(body,desc);
     if(body.replace(/<[^>]+>/g,'').trim().length<300){ REJ[title]=1; throw new Error('thin'); }
@@ -706,7 +742,7 @@ function fetchPopular(){
   if(Date.now()-popCache.at<3600e3&&popCache.titles.length) return Promise.resolve(popCache.titles);
   var d=new Date(Date.now()-864e5);
   var y=d.getUTCFullYear(), m=('0'+(d.getUTCMonth()+1)).slice(-2), dd=('0'+d.getUTCDate()).slice(-2);
-  return jget('https://en.wikipedia.org/api/rest_v1/feed/featured/'+y+'/'+m+'/'+dd)
+  return jget(HOST+'/api/rest_v1/feed/featured/'+y+'/'+m+'/'+dd)
     .then(function(f){
       var t=((f.mostread&&f.mostread.articles)||[]).map(function(a){ return (a.title||'').replace(/_/g,' '); }).filter(okTitle);
       if(t.length) popCache={at:Date.now(),titles:t};
@@ -824,9 +860,20 @@ function render(art){
   aDesc.textContent=art.desc;
   if(art.hero){ aHero.src=art.hero; aHero.style.display='block'; } else { aHero.style.display='none'; }
   aBody.innerHTML=art.body;
+  aBody.querySelectorAll('img').forEach(function(im){
+    im.addEventListener('error',function(){
+      var p=im.parentElement; im.remove();
+      if(p&&p!==aBody&&!p.textContent.trim()&&!p.querySelector('img')) p.remove();
+    });
+  });
+  var ld=isRtl(LANG)?'rtl':'ltr'; aTitle.dir=ld; aDesc.dir=ld; aBody.dir=ld;
   scroll.scrollTop=0;
   state.clearing=false; state.shownAt=Date.now(); state.activeMs=0; state.noScroll=false; state.lastTick=Date.now(); state.lastInteract=Date.now(); state.maxDepth=0;
   markSeen(art.title);
+  /* history: only articles actually shown, not prefetched queue entries */
+  state.viewed.push(art.title);
+  while(state.viewed.length>500) state.viewed.shift();
+  try{ localStorage.setItem(lk('ws_viewed'),JSON.stringify(state.viewed)); }catch(e){}
   (art.topics||[]).forEach(function(t){ var i=state.recentCats.indexOf(t); if(i>-1) state.recentCats.splice(i,1); state.recentCats.push(t); });
   while(state.recentCats.length>10) state.recentCats.shift();
   var fam=famOf(art.title,art.topics);
@@ -985,9 +1032,62 @@ $('bmBtn').addEventListener('click',function(){
   ovOpen('bm',function(){ $('bmPanel').className='panel open'; });
 });
 $('hisBtn').addEventListener('click',function(){
-  fillList($('hList'),'hPanel',state.seenOrder.slice().reverse(),'Nothing viewed yet.',300);
+  fillList($('hList'),'hPanel',state.viewed.slice().reverse(),'Nothing viewed yet.',300);
   ovOpen('h',function(){ $('hPanel').className='panel open'; });
 });
+/* ---------- language switching: list comes from the live Wikimedia site matrix (cached a week),
+   so new editions appear automatically. Each language keeps its own interest profile. ---------- */
+function setLang(code){
+  if(!code||code===LANG) return;
+  try{ saveProfile(); }catch(e){}
+  try{
+    localStorage.setItem('ws_lang',code);
+    localStorage.removeItem('ws_cur'); localStorage.removeItem('ws_pos');
+  }catch(e){}
+  location.reload();
+}
+var lgCache=null;
+function fetchLangs(){
+  try{ var c=JSON.parse(localStorage.getItem('ws_langs')||'null'); if(c&&c.a&&Date.now()-c.at<6048e5){ lgCache=c.a; return Promise.resolve(c.a); } }catch(e){}
+  return jget('https://meta.wikimedia.org/w/api.php?action=sitematrix&format=json&origin=*&smtype=language')
+    .then(function(d){
+      var out=[], had={};
+      var sm=(d&&d.sitematrix)||{};
+      Object.keys(sm).forEach(function(k){
+        var e=sm[k]; if(!e||!e.site||!e.code||had[e.code]) return;
+        (e.site||[]).forEach(function(st){
+          if(st.code==='wiki'&&!st.closed&&!st.private&&!st.fishbowl&&!had[e.code]){
+            had[e.code]=1;
+            out.push({c:e.code,n:e.name||e.code,l:e.localname||e.name||e.code});
+          }
+        });
+      });
+      out.sort(function(a,b){ var x=a.l.toLowerCase(),y=b.l.toLowerCase(); return x<y?-1:x>y?1:0; });
+      if(out.length){ lgCache=out; try{ localStorage.setItem('ws_langs',JSON.stringify({at:Date.now(),a:out})); }catch(e){} }
+      return out;
+    },function(){ return lgCache||[{c:'en',n:'English',l:'English'}]; });
+}
+function renderLangs(filter){
+  var el=$('lgList'); el.innerHTML='';
+  var f=(filter||'').toLowerCase();
+  (lgCache||[]).forEach(function(L){
+    if(f&&L.l.toLowerCase().indexOf(f)<0&&L.n.toLowerCase().indexOf(f)<0&&L.c.toLowerCase().indexOf(f)<0) return;
+    var b=document.createElement('button'); b.type='button'; b.className='lgItem'+(L.c===LANG?' on':''); b.dir='auto';
+    var nm=document.createElement('span'); nm.className='lgL'; nm.textContent=L.l;
+    var en=document.createElement('span'); en.className='lgE'; en.textContent=L.n+' \u00b7 '+L.c;
+    b.appendChild(nm); b.appendChild(en);
+    b.addEventListener('click',function(){ setLang(L.c); });
+    el.appendChild(b);
+  });
+  if(!el.children.length) el.textContent='No matching language';
+}
+$('lgBtn').addEventListener('click',function(){
+  ovOpen('lg',function(){ $('lgPanel').className='panel open'; });
+  if(lgCache){ renderLangs($('lgSearch').value); }
+  else { $('lgList').textContent='Loading languages\u2026'; fetchLangs().then(function(){ renderLangs($('lgSearch').value); }); }
+});
+$('lgSearch').addEventListener('input',function(){ renderLangs(this.value); });
+$('lgClose').addEventListener('click',function(){ ovClose('lg'); });
 $('hClose').addEventListener('click',function(){ ovClose('h'); });
 $('bmClose').addEventListener('click',function(){ ovClose('bm'); });
 
@@ -998,6 +1098,7 @@ function ovHide(n){
   else if(n==='bm') $('bmPanel').className='panel';
   else if(n==='sh') $('shPanel').className='panel';
   else if(n==='t') $('tPanel').className='panel';
+  else if(n==='lg') $('lgPanel').className='panel';
   else if(n==='lb') hideLb();
   else if(n==='welcome') $('welcome').className='';
 }
@@ -1250,7 +1351,7 @@ $('tocBtn').addEventListener('click',function(){
 $('tClose').addEventListener('click',function(){ ovClose('t'); });
 
 /* ---------- share ---------- */
-function wikiUrl(t){ return 'https://en.wikipedia.org/wiki/'+encodeURIComponent(t.replace(/ /g,'_')).replace(/%3A/g,':').replace(/%2C/g,','); }
+function wikiUrl(t){ return HOST+'/wiki/'+encodeURIComponent(t.replace(/ /g,'_')).replace(/%3A/g,':').replace(/%2C/g,','); }
 function copyText(txt){
   if(navigator.clipboard&&navigator.clipboard.writeText) return navigator.clipboard.writeText(txt);
   return new Promise(function(res,rej){ try{ var ta=document.createElement('textarea'); ta.value=txt; ta.style.position='fixed'; ta.style.opacity='0'; document.body.appendChild(ta); ta.select(); var ok=document.execCommand('copy'); document.body.removeChild(ta); ok?res():rej(); }catch(e){ rej(e); } });
@@ -1328,7 +1429,7 @@ $('installBtn').addEventListener('click',function(){
 loadState();
 (function(){
   var seenWelcome=false; try{ seenWelcome=localStorage.getItem('ws_welcomed')==='1'; }catch(e){}
-  var hasState=getCookie('ws_profile')!==null||state.bookmarks.length>0||state.seenOrder.length>0;
+  var hasState=getCookie(lk('ws_profile'))!==null||state.bookmarks.length>0||state.seenOrder.length>0;
   if(!seenWelcome&&!hasState){ window.wsOv.open('welcome',function(){ $('welcome').className='open'; }); }
   var closeW=function(){ window.wsOv.close('welcome'); try{ localStorage.setItem('ws_welcomed','1'); }catch(e){} };
   $('welcomeOk').addEventListener('click',closeW);
