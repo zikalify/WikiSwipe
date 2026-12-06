@@ -1009,7 +1009,8 @@ function clearView(){
   aHero.removeAttribute('src'); aHero.classList.remove('tr'); aHero.removeAttribute('data-trchk'); aHero.style.display='none'; scroll.scrollTop=0;
 }
 /* system back/swipe-back follows the in-reader history: every article reached by navigation adds a history entry, back steps to the previous article, and only the first article exits the app */
-var histIdx=0, fromPop=false;
+var histIdx=0, fromPop=false, pendingGo=null;
+function branchBase(){ var b=state.idx; while(b>0&&state.stack[b]&&state.stack[b].br) b--; return b; }
 try{ history.replaceState({ws:1,i:0},''); }catch(e){}
 function histSync(){
   if(fromPop) return;
@@ -1018,10 +1019,12 @@ function histSync(){
 }
 window.addEventListener('popstate',function(e){
   var i=(e.state&&e.state.ws&&typeof e.state.i==='number')?e.state.i:0;
-  if(typeof LB!=='undefined'&&LB&&LB.open){ closeLb(); try{ history.pushState({ws:1,i:histIdx},''); }catch(x){} return; }
+  if(ovSkip>0||OV.length>0) return; /* an overlay (lightbox, panels) owns this back step; its own handler closes it */
+  if(pendingGo){ var pg=pendingGo; pendingGo=null; pg(); return; }
   if(i===state.idx){ histIdx=i; return; }
   if(i<0||i>=state.stack.length){ histIdx=state.idx; try{ history.replaceState({ws:1,i:state.idx},''); }catch(x){} return; }
   applyDwell(); histIdx=i; fromPop=true; state.idx=i;
+  if(state.stack[i+1]&&state.stack[i+1].br) state.stack.length=i+1; /* a popped link page is discarded, never re-enterable */
   try{ render(state.stack[i]); }catch(x){}
   fromPop=false;
 });
@@ -1140,6 +1143,15 @@ function takeQueued(){
 function goNext(surprise){
   if(state.busy) return;
   applyDwell();
+  var cur0=state.stack[state.idx];
+  if(cur0&&cur0.br){
+    /* swiping on from a link page: drop the whole link detour and continue the feed after the article it started from */
+    var base=branchBase(), k=histIdx-base, tm=null; state.busy=true;
+    var fin=function(){ if(fin.d) return; fin.d=true; clearTimeout(tm); pendingGo=null; state.stack.length=base+1; state.idx=base; state.shownAt=0; histIdx=base; state.busy=false; goNext(surprise); };
+    if(k>0&&histIdx===state.idx){ pendingGo=fin; tm=setTimeout(fin,900); try{ history.go(-k); }catch(e){ fin(); } }
+    else fin();
+    return;
+  }
   if(!surprise&&state.idx<state.stack.length-1){
     state.idx++; render(state.stack[state.idx]); fillQueue(); return;
   }
@@ -1169,7 +1181,9 @@ function goBack(){
   if(state.busy||state.idx<=0) return;
   if(histIdx>0&&histIdx===state.idx){ history.back(); return; }
   applyDwell();
-  state.idx--; render(state.stack[state.idx]);
+  var cur1=state.stack[state.idx];
+  state.idx--; if(cur1&&cur1.br) state.stack.length=state.idx+1;
+  render(state.stack[state.idx]);
 }
 
 /* ---------- bookmarks ---------- */
@@ -1498,7 +1512,7 @@ function hasSel(){ try{ var g=window.getSelection(); return !!(g&&!g.isCollapsed
 function openLink(ti){
   if(state.busy) return;
   applyDwell(); state.busy=true; showLoading(); TAPOPEN=true;
-  buildArticle(ti).then(function(art){ TAPOPEN=false;
+  buildArticle(ti).then(function(art){ TAPOPEN=false; art.br=true;
     state.stack=state.stack.slice(0,state.idx+1);
     state.stack.push(art); state.idx++;
     render(art); state.busy=false;
