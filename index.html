@@ -252,7 +252,14 @@ var state={stack:[],idx:-1,profile:{},profileTs:{},terms:{},termsTs:{},famScores
 var DECAY_CAT_DAYS=7;    /* genre-level categories: slow fade */
 var DECAY_TERM_DAYS=1;   /* trend-like keywords and names: fast fade */
 var DECAY_FAM_DAYS=7;    /* topic families (genre level): slow fade */
-var EXPLORE_RATE=0.17;   /* share of picks drawn from outside top interests */
+var EXPLORE_RATE=0.17;   /* share of picks drawn from outside top interests (cold profiles and default) */
+var EXP_MIN=0.05, EXP_MAX=0.25; /* warm profiles: exploration adapts to how interest picks do, between this floor and ceiling */
+var EXP_WINDOW=20;       /* rolling window of interest-pick outcomes the adaptive rate is computed from */
+var EXP_MIN_DATA=8;      /* outcomes needed before the rate leaves EXPLORE_RATE */
+var RABBIT_RATE=0.5;     /* chance a pick follows the last fully read article's links or categories */
+var ADJ_EXPLORE=0.5;     /* chance a warm exploration pick comes from a subcategory of a strong interest */
+var VAR_RUN_MAX=3;       /* same length class this many picks running: re-pick for a different rhythm */
+var VAR_SHORT=400, VAR_LONG=1200; /* word-count bands for short and long articles */
 var FAM_SUPPRESS_DAYS=3;  /* once a family hits FAM_SUPPRESS it is excluded until this many days have passed (explicit timestamp, not score decay) */
 var FAM_SUPPRESS=-3;     /* family score at or below this: family excluded everywhere */
 var FAM_CAP=2;           /* max articles of one family within the last 10 shown */
@@ -382,7 +389,7 @@ function applyI18N(){
   $('lgSearch').placeholder=t('lgPh');
   [['star','railStar','railStarT'],['bmBtn','railBm'],['hisBtn','railHis'],['tocBtn','railToc'],['lgBtn','railLg'],['shareBtn','railShare'],['installBtn','railInstall']].forEach(function(x){ var b=$(x[0]); if(!b) return; b.setAttribute('aria-label',t(x[1])); b.title=t(x[2]||x[1]); });
 }
-var lastRL=0, REJ={}, INF={}, TAPOPEN=false;
+var lastRL=0, REJ={}, INF={}, TAPOPEN=false, lastPickExplore=false, lastPickRabbit=false, lenRun={cls:'mid',n:0};
 function tfetch(url){
   var nf=function(r){ if(r&&r.status===429) lastRL=Date.now(); return r; };
   if(!window.AbortController) return fetch(url).then(nf);
@@ -869,22 +876,27 @@ function applyDwell(){
     var fl=famsOf(art.title,art.cats||art.topics);
     if(fl.indexOf(fam)===-1) fl.push(fam);
     fl.forEach(function(f){ bumpFam(f,cold?-1.5:(f===fam?-1:-0.5)); });
+    if(art._rabbit) state.rabbit=null; /* a skipped rabbit-hole pick ends the thread */
   };
   /* cold start: the first articles she actually reads count about double, and every family the article belongs to is credited,
      so the first real signal quickly outweighs the exploration pool */
   var pos=function(d){
     var dd=Math.min(cold?9:5,d*mult*(cold?2:1)); bump(art.topics,dd); if(readT.length) bumpTerms(readT,dd*TERM_BUMP);
     if(cold){ var fl=famsOf(art.title,art.cats||art.topics); if(fl.indexOf(fam)===-1) fl.push(fam); fl.forEach(function(f){ bumpFam(f,1); }); } else bumpFam(fam,0.5);
+    state.rabbit={title:art.title,topics:art.topics||[],cats:art.cats||[]}; /* a real read arms the rabbit hole */
   };
   if(hist.length<MIN_HISTORY){
     if(dt>=8) pos(dt/12);
     else if(dt<4) neg();
   } else {
     var med=Math.max(0.1,median(hist));
-    var rel=e/med;
-    if(dt<2) neg();
-    else if(rel>=1.15) pos(1+3*(rel-1));
-    else if(rel<0.5) neg();
+    var rel=e/med, outc;
+    if(dt<2){ neg(); outc=0; }
+    else if(rel>=1.15){ pos(1+3*(rel-1)); outc=1; }
+    else if(rel<0.5){ neg(); outc=0; }
+    else outc=0.5;
+    /* feed the adaptive exploration rate with how this interest-based pick did */
+    if(art._explore===false) recordExpOutcome(outc);
   }
   hist.push(Math.round(e*1000)/1000); saveEng(hist);
   state.shownAt=0;
@@ -902,6 +914,21 @@ function weightedPick(entries){
    per-family cap on recent shows, then a weighted pick. */
 function famSuppressed(fam){ return (state.famUntil[fam]||0)>Date.now()||(state.famScores[fam]||0)<=FAM_SUPPRESS; }
 function isCold(){ try{ return loadEng().length<MIN_HISTORY; }catch(e){ return false; } }
+function loadExpOut(){ try{ var a=JSON.parse(localStorage.getItem(lk('ws_expout'))||'[]'); return Array.isArray(a)?a:[]; }catch(e){ return []; } }
+/* Dynamic exploration: the read rate on recent interest-based picks sets the exploration share.
+   Reading what the profile picks lowers it towards EXP_MIN; skipping them raises it towards EXP_MAX,
+   so the feed loosens when the profile has you wrong and tightens when it has you right. */
+function expRate(){
+  var o=loadExpOut();
+  if(o.length<EXP_MIN_DATA) return EXPLORE_RATE;
+  var s=0,i; for(i=0;i<o.length;i++) s+=o[i];
+  var rr=s/o.length;
+  return Math.max(EXP_MIN,Math.min(EXP_MAX,EXP_MAX-(EXP_MAX-EXP_MIN)*rr));
+}
+function recordExpOutcome(v){
+  var o=loadExpOut(); o.push(v); while(o.length>EXP_WINDOW) o.shift();
+  try{ localStorage.setItem(lk('ws_expout'),JSON.stringify(o)); }catch(e){}
+}
 /* Cold-start spread: broad everyday topics searched one at a time, never the same topic twice in a row, so a profile with no signal sees variety
    instead of whatever is most read today. Non-English editions use the translated seed labels and skip topics that have no label. */
 var COLD_SEEDS=['Science','Technology','Geography','Music','Film','Sports','Visual arts','Literature','Food and drink','Animals','Outer space','Video games','Mathematics','Medicine','Architecture','Religion','Philosophy','Nature','Engineering','Language','Inventions','Oceans','Mountains','Plants','Dinosaurs','Cooking','Games','Mythology'];
@@ -1005,10 +1032,54 @@ function searchByTerms(){
       });
     },function(){ return []; });
 }
+/* Rabbit hole, link side: follow the outgoing links of the article just read. */
+function linkPick(title){
+  return jget(API+'?action=query&format=json&origin=*&prop=links&plnamespace=0&pllimit=max&titles='+encodeURIComponent(title))
+    .then(function(d){
+      var pages=(d.query&&d.query.pages)||{}, links=[];
+      Object.keys(pages).forEach(function(k){ ((pages[k].links)||[]).forEach(function(l){ if(l.title) links.push(l.title.replace(/_/g,' ')); }); });
+      links=links.filter(function(t){ return okTitle(t)&&!state.seen[t]; });
+      if(!links.length) return null;
+      for(var i=links.length-1;i>0;i--){ var j=Math.floor(Math.random()*(i+1)),tmp=links[i];links[i]=links[j];links[j]=tmp; }
+      var sample=links.slice(0,20);
+      return fetchCatsBatch(sample).then(function(){
+        var cs=sample.map(function(t){ var cats=catsC[t]||[]; return {title:t,cats:cats,fam:famOf(t,cats),score:1.5}; });
+        var t=rankPick(cs);
+        if(t) lastPickRabbit=true;
+        return t;
+      });
+    },function(){ return null; });
+}
+/* Adjacent discovery: a subcategory of a strong interest that the profile has not learned yet,
+   so exploration feels like a neighbouring topic rather than noise. */
+function adjacentPick(){
+  var tops=Object.keys(state.profile).filter(function(k){ return state.profile[k]>0; })
+    .sort(function(a,b){ return state.profile[b]-state.profile[a]; }).slice(0,5);
+  if(!tops.length) return Promise.resolve(null);
+  var topic=tops[Math.floor(Math.random()*tops.length)];
+  return fetchCategoryMembers(topic).then(function(members){
+    var subs=[];
+    members.forEach(function(m){ if(m.ns===14){ var s=catName(m.title); if(!(s in state.profile)&&!CAT_BAD.test(s)) subs.push(s); } });
+    if(!subs.length) return null;
+    var sub=subs[Math.floor(Math.random()*subs.length)];
+    if(famSuppressed(famOf(sub,[sub]))||famAtCap(famOf(sub,[sub]))) return null;
+    return pickFromCategory(sub,0).then(function(t){
+      if(!t) return null;
+      var tf=famOf(t,[]);
+      if(tf!=='other'&&(famSuppressed(tf)||famAtCap(tf))) return null;
+      return t;
+    });
+  },function(){ return null; });
+}
 function pickNextTitle(){
   var entries=cooledEntries(Object.keys(state.profile).map(function(k){return [k,state.profile[k]];}).filter(function(e){return e[1]>0;}));
   var hasTerms=Object.keys(state.terms).some(function(k){ return state.terms[k]>0; });
-  var explore=Math.random()<EXPLORE_RATE||(entries.length===0&&!hasTerms);
+  var warm=!isCold();
+  /* warm profiles: square the category weights so strong interests dominate and the long tail fades,
+     and let exploration adapt to how recent interest picks did instead of a fixed rate */
+  if(warm) entries=entries.map(function(e){ return [e[0],Math.round(e[1]*e[1]*100)/100]; });
+  var explore=Math.random()<(warm?expRate():EXPLORE_RATE)||(entries.length===0&&!hasTerms);
+  lastPickExplore=explore; lastPickRabbit=false;
   var steps,i;
   if(explore){
     /* exploration slice: popular and random picks from outside the interest profile, negatives still apply.
@@ -1016,6 +1087,7 @@ function pickNextTitle(){
        mostread list all session (the same 40 articles for every user that day). Mixing in randoms dilutes it. */
     steps=[
       function(){ return (isCold()&&Math.random()<0.7)?coldSeedPick():Promise.resolve(null); },
+      function(){ return (!isCold()&&Math.random()<ADJ_EXPLORE)?adjacentPick():Promise.resolve(null); },
       function(){
         return Promise.all([fetchPopular(),fetchRandomBatch()]).then(function(rs){
           var pt=rs[0].filter(function(t){ return !state.seen[t]; });
@@ -1043,7 +1115,23 @@ function pickNextTitle(){
       },function(){ return null; });
     };
     var termPick=function(){ return searchByTerms().then(function(cs){ return rankPick(cs); }); };
-    steps=hasTerms?[catPick,termPick,catPick,termPick]:[catPick,catPick,catPick,catPick];
+    var rabbitPick=function(){
+      /* rabbit hole: after a finished read, follow that article's links or its category neighbours */
+      if(!state.rabbit||Math.random()>=RABBIT_RATE) return Promise.resolve(null);
+      var r=state.rabbit;
+      if(r.title&&Math.random()<0.5) return linkPick(r.title);
+      var tp=(r.topics||[]).filter(function(t){ var f=famOf(t,[t]); return !famSuppressed(f)&&!famAtCap(f); });
+      if(!tp.length) return Promise.resolve(null);
+      return pickFromCategory(tp[Math.floor(Math.random()*tp.length)],0).then(function(t){
+        if(!t) return null;
+        var tf=famOf(t,[]);
+        if(tf!=='other'&&(famSuppressed(tf)||famAtCap(tf))) return null;
+        lastPickRabbit=true;
+        return t;
+      });
+    };
+    /* warm with established terms: targeted keyword picks lead about half the time */
+    steps=hasTerms?(warm&&Math.random()<0.5?[rabbitPick,termPick,catPick,termPick,catPick]:[rabbitPick,catPick,termPick,catPick,termPick]):[rabbitPick,catPick,catPick,catPick,catPick];
   }
   var chain=Promise.resolve(null);
   steps.forEach(function(step){ chain=chain.then(function(found){ return found?found:step(); }); });
@@ -1064,7 +1152,17 @@ function randomUnseen(n){
 /* Pick + build with automatic retries, so a bad pick (list, disambiguation, thin page) never shows an error. */
 function pickAndBuild(surprise,tries){
   var held=null;
-  return (surprise?randomUnseen():pickNextTitle()).then(function(t){ if(t){ held=String(t).replace(/_/g,' '); INF[held]=1; } return buildArticle(t,true); }).then(function(a){ if(held) delete INF[held]; return a; },function(e){ if(held) delete INF[held]; throw e; }).catch(function(){
+  return (surprise?randomUnseen():pickNextTitle()).then(function(t){ if(t){ held=String(t).replace(/_/g,' '); INF[held]=1; } return buildArticle(t,true); }).then(function(a){
+    if(a){ a._explore=surprise?true:lastPickExplore; a._rabbit=!surprise&&lastPickRabbit; }
+    if(held) delete INF[held];
+    /* format variety: after VAR_RUN_MAX picks of the same length class, try once more for a different rhythm */
+    if(a&&!surprise){
+      var cls=(a.words||300)<VAR_SHORT?'short':((a.words||300)>VAR_LONG?'long':'mid');
+      if(cls!=='mid'&&lenRun.cls===cls&&lenRun.n>=VAR_RUN_MAX&&tries>1) throw new Error('variety');
+      if(cls===lenRun.cls) lenRun.n++; else { lenRun.cls=cls; lenRun.n=1; }
+    }
+    return a;
+  },function(e){ if(held) delete INF[held]; throw e; }).catch(function(){
     if(tries>0&&Date.now()-lastRL>20e3) return new Promise(function(r){ setTimeout(r,350); }).then(function(){ return pickAndBuild(surprise,tries-1); });
     throw new Error('pick');
   });
@@ -1866,3 +1964,4 @@ window.__ws={extractReader:extractReader,buildArticle:buildArticle,fetchRandomTi
 </script>
 </body>
 </html>
+
