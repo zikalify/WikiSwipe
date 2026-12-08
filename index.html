@@ -247,12 +247,13 @@ var card=$('card'), scroll=$('articleScroll'), loading=$('loading'),
     aTitle=$('aTitle'), aDesc=$('aDesc'), aHero=$('aHero'), aBody=$('aBody'),
     star=$('star');
 
-var state={stack:[],idx:-1,profile:{},profileTs:{},terms:{},termsTs:{},famScores:{},famTs:{},recentCats:[],recentFams:[],recentTerms:[],recentQueries:[],bookmarks:[],shownAt:0,maxDepth:0,noScroll:false,activeMs:0,lastTick:0,lastInteract:0,noDepthUntil:0,restoring:false,seen:{},seenOrder:[],viewed:[],queue:[],filling:0,busy:false};
+var state={stack:[],idx:-1,profile:{},profileTs:{},terms:{},termsTs:{},famScores:{},famTs:{},famUntil:{},recentCats:[],recentFams:[],recentTerms:[],recentQueries:[],bookmarks:[],shownAt:0,maxDepth:0,noScroll:false,activeMs:0,lastTick:0,lastInteract:0,noDepthUntil:0,restoring:false,seen:{},seenOrder:[],viewed:[],queue:[],filling:0,busy:false};
 /* ---------- recommendation tuning (all knobs in one place) ---------- */
 var DECAY_CAT_DAYS=7;    /* genre-level categories: slow fade */
 var DECAY_TERM_DAYS=1;   /* trend-like keywords and names: fast fade */
 var DECAY_FAM_DAYS=7;    /* topic families (genre level): slow fade */
 var EXPLORE_RATE=0.17;   /* share of picks drawn from outside top interests */
+var FAM_SUPPRESS_DAYS=3;  /* once a family hits FAM_SUPPRESS it is excluded until this many days have passed (explicit timestamp, not score decay) */
 var FAM_SUPPRESS=-3;     /* family score at or below this: family excluded everywhere */
 var FAM_CAP=2;           /* max articles of one family within the last 10 shown */
 var TERM_BUMP=0.5;       /* keyword bump size relative to the category bump */
@@ -286,7 +287,7 @@ function loadState(){
   loadSeen();
   try{
     var po=JSON.parse(getCookie(lk('ws_profile'))||'{}')||{};
-    if(po.s){ state.profile=po.s; state.profileTs=po.t||{}; state.terms=po.w||{}; state.termsTs=po.wt||{}; state.famScores=po.f||{}; state.famTs=po.ft||{}; }
+    if(po.s){ state.profile=po.s; state.profileTs=po.t||{}; state.terms=po.w||{}; state.termsTs=po.wt||{}; state.famScores=po.f||{}; state.famTs=po.ft||{}; state.famUntil=po.fu||{}; }
     else { state.profile=po; state.profileTs={}; }
   }catch(e){ state.profile={}; state.profileTs={}; }
   /* migrate millisecond timestamps from the previous release to day numbers */
@@ -317,7 +318,7 @@ function decayMap(map,tsmap,hlDays){
     var ts=tsmap[k]||nowD;
     var v=map[k]*Math.pow(0.5,(nowD-ts)/hlDays);
     if(v<0.05&&v>-0.05){ delete map[k]; delete tsmap[k]; return; }
-    map[k]=Math.round(v*100)/100; tsmap[k]=Math.round(nowD);
+    map[k]=v; tsmap[k]=Math.round(nowD*1000)/1000; /* keep full precision and a fractional-day anchor: rounding here made frequent decays stall and could move the anchor into the future */
   });
 }
 function decayProfile(){
@@ -347,7 +348,10 @@ function saveProfile(){
   var fp={},fpTs={};
   fe.slice(0,FAM_MAX).forEach(function(e){ fp[e[0]]=Math.round(e[1]*100)/100; fpTs[e[0]]=state.famTs[e[0]]||nowD; });
   state.profile=pruned; state.profileTs=prunedTs; state.terms=tp; state.termsTs=tpTs; state.famScores=fp; state.famTs=fpTs;
-  setCookie(lk('ws_profile'),JSON.stringify({s:pruned,t:prunedTs,w:tp,wt:tpTs,f:fp,ft:fpTs}));
+  var fu={},nowMs=Date.now();
+  Object.keys(state.famUntil).forEach(function(k){ if(state.famUntil[k]>nowMs) fu[k]=state.famUntil[k]; });
+  state.famUntil=fu;
+  setCookie(lk('ws_profile'),JSON.stringify({s:pruned,t:prunedTs,w:tp,wt:tpTs,f:fp,ft:fpTs,fu:fu}));
 }
 function saveBookmarks(){ try{ localStorage.setItem('ws_bm',JSON.stringify(state.bookmarks)); }catch(e){ toast(t('toastSaveBm')); } }
 
@@ -466,18 +470,20 @@ var CAT_BAD=/articles|pages |wikipedia|cs1|dmy dates|webarchive|commons|stub|tem
 /* Coarse topic families: used for negative generalisation (skipping several footballers suppresses the whole
    family, not just the categories of those articles) and for the per-family cap on what gets shown. */
 var FAM_RULES=[
-  ['football',/football|soccer|fifa|uefa|world cup|premier league|champions league/i],
-  ['cricket',/cricket/i],
-  ['military',/military|war|battle|navy|army/i],
-  ['politics',/politic|election|government|parliament/i],
-  ['music',/album|musician|singer|band|songs|records/i],
-  ['film-tv',/film|television|actor|actress|series/i],
-  ['geography',/villages|towns|cities|districts|counties|municipal|populated places|provinces/i],
-  ['species',/moths|butterfl|beetles|species|genera|plants|fungi|birds/i],
-  ['transport',/railway|stations|roads|highways|airlines|aircraft|ships/i],
-  ['sports',/players|athletes|olympics|championships|league|tennis|basketball|baseball/i],
-  ['literature',/novel|literature|poet|writer|author/i],
-  ['biography',/\d{4} births|\d{4} deaths|living people/i]
+  /* Every pattern is anchored with \b so a word only counts as a whole word (or a deliberate word-start such as footballers):
+     "award", "Edward", "Howard", "software" no longer read as war, "relationships" is not ships, "authority" is not author. */
+  ['football',/\b(football\w*|soccer|fifa|uefa|world cup|premier league|champions league)\b/i],
+  ['cricket',/\bcricket\w*\b/i],
+  ['military',/\b(military|wars?|warfare|battles?|battleships?|navy|naval|army|armies)\b/i],
+  ['politics',/\b(politic\w*|elections?|government\w*|parliament\w*)\b/i],
+  ['music',/\b(albums?|musicians?|singers?|bands?|songs?|records)\b/i],
+  ['film-tv',/\b(films?|filmmakers?|television|actors?|actress(es)?|series)\b/i],
+  ['geography',/\b(villages|towns|cities|districts|counties|municipal\w*|populated places|provinces)\b/i],
+  ['species',/\b(moths|butterfl\w*|beetles|species|genera|plants|fungi|birds)\b/i],
+  ['transport',/\b(railways?|stations|roads|highways|airlines|aircraft|ships)\b/i],
+  ['sports',/\b(players|athletes|olympic\w*|championships|leagues?|tennis|basketball|baseball)\b/i],
+  ['literature',/\b(novels?|novelists?|literature|poets?|poetry|writers?|authors?)\b/i],
+  ['biography',/\b\d{4} births\b|\b\d{4} deaths\b|\bliving people\b/i]
 ];
 function famOf(title,cats){
   var s=title+' '+(cats||[]).join(' ');
@@ -715,7 +721,7 @@ function buildArticle(title,requireUnseen){
 
 /* ---------- learning ---------- */
 function bumpInto(map,tsmap,list,d){
-  var nowD=Math.round(Date.now()/864e5);
+  var nowD=Math.round(Date.now()/864e5*1000)/1000;
   list.forEach(function(t){
     var s=(map[t]||0)+d;
     if(s>50)s=50; if(s<-10)s=-10;
@@ -724,7 +730,12 @@ function bumpInto(map,tsmap,list,d){
 }
 function bump(topics,d){ bumpInto(state.profile,state.profileTs,topics,d); }
 function bumpTerms(terms,d){ bumpInto(state.terms,state.termsTs,terms,d); }
-function bumpFam(fam,d){ if(fam&&fam!=='other') bumpInto(state.famScores,state.famTs,[fam],d); }
+function bumpFam(fam,d){
+  if(!fam||fam==='other') return;
+  bumpInto(state.famScores,state.famTs,[fam],d);
+  /* crossing the threshold starts an explicit suppression window that decay cannot shorten */
+  if((state.famScores[fam]||0)<=FAM_SUPPRESS&&!(state.famUntil[fam]>Date.now())) state.famUntil[fam]=Date.now()+FAM_SUPPRESS_DAYS*864e5;
+}
 /* Distinctive terms from the article text: real words, common words dropped, frequency capped.
    These learn what an article is ABOUT when its categories are too coarse. */
 var STOPWORDS={};
@@ -853,7 +864,7 @@ function weightedPick(entries){
 /* Candidate pools are generated separately from ranking. Pools return {title,fam,score} lists;
    rankPick applies the shared rules: never seen, okTitle, suppressed families excluded,
    per-family cap on recent shows, then a weighted pick. */
-function famSuppressed(fam){ return (state.famScores[fam]||0)<=FAM_SUPPRESS; }
+function famSuppressed(fam){ return (state.famUntil[fam]||0)>Date.now()||(state.famScores[fam]||0)<=FAM_SUPPRESS; }
 function famAtCap(fam){
   if(!fam||fam==='other') return false;
   var c=0; state.recentFams.forEach(function(f){ if(f===fam) c++; });
