@@ -256,6 +256,7 @@ var EXPLORE_RATE=0.17;   /* share of picks drawn from outside top interests (col
 var EXP_MIN=0.05, EXP_MAX=0.25; /* warm profiles: exploration adapts to how interest picks do, between this floor and ceiling */
 var EXP_WINDOW=20;       /* rolling window of interest-pick outcomes the adaptive rate is computed from */
 var EXP_MIN_DATA=8;      /* outcomes needed before the rate leaves EXPLORE_RATE */
+var ENGAGE_MS=60000;     /* active (non-idle, visible, scrolled) time on one page that counts as an engaged read */
 var RABBIT_RATE=0.5;     /* chance a pick follows the last fully read article's links or categories */
 var ADJ_EXPLORE=0.5;     /* chance a warm exploration pick comes from a subcategory of a strong interest */
 var VAR_RUN_MAX=3;       /* same length class this many picks running: re-pick for a different rhythm */
@@ -793,7 +794,7 @@ function readDepth(){
   if(h<=c+4) return 1;
   return Math.min(1,(scroll.scrollTop+c)/h);
 }
-scroll.addEventListener('scroll',function(){ if(state.clearing||Date.now()<state.noDepthUntil) return; var d=readDepth(); if(d>state.maxDepth) state.maxDepth=d; },{passive:true});
+scroll.addEventListener('scroll',function(){ var top=scroll.scrollTop, moved=Math.abs(top-(state.lastTop||0)); state.lastTop=top; if(state.clearing||Date.now()<state.noDepthUntil) return; var d=readDepth(); if(d>state.maxDepth) state.maxDepth=d; state.scrollDist=(state.scrollDist||0)+moved; if(state.scrollDist>=200) state.scrolled=true; /* real reading scroll, not the reset on a new page */ },{passive:true});
 /* Active reading time: counts only while the page is visible and you touched/scrolled within the last 30 s. */
 var IDLE_MS=30000;
 function noteInteract(){ state.lastInteract=Date.now(); }
@@ -833,6 +834,8 @@ function activeTick(now,visible){
     state.activeMs+=delta;
     var art=state.stack[state.idx];
     if(art&&art._blockMs){ for(var k in visBlocks) art._blockMs[k]=(art._blockMs[k]||0)+delta; }
+    /* engaged read: actively scrolling this page for over a minute (no need to finish) queues a related page next */
+    if(art&&state.scrolled&&state.activeMs>=ENGAGE_MS) rabbitInsert(art);
   }
 }
 setInterval(function(){ activeTick(Date.now(),document.visibilityState==='visible'); },500);
@@ -1221,7 +1224,7 @@ function render(art){
   });
   var ld=isRtl(LANG)?'rtl':'ltr'; aTitle.dir=ld; aDesc.dir=ld; aBody.dir=ld;
   scroll.scrollTop=0;
-  state.clearing=false; state.shownAt=Date.now(); state.activeMs=0; state.noScroll=false; state.lastTick=Date.now(); state.lastInteract=Date.now(); state.maxDepth=0;
+  state.clearing=false; state.shownAt=Date.now(); state.activeMs=0; state.noScroll=false; state.lastTick=Date.now(); state.lastInteract=Date.now(); state.maxDepth=0; state.scrolled=false; state.scrollDist=0; state.lastTop=0;
   markSeen(art.title);
   /* history: only articles actually shown, not prefetched queue entries */
   var vdi=state.viewed.indexOf(art.title); if(vdi>-1) state.viewed.splice(vdi,1);
@@ -1313,6 +1316,46 @@ document.addEventListener('visibilitychange',function(){ if(document.visibilityS
 window.addEventListener('online',function(){ topUp(true); });
 window.addEventListener('focus',function(){ topUp(false); });
 window.addEventListener('pageshow',function(){ topUp(true); });
+/* Engaged-read rabbit hole: put a related page at the FRONT of the queue and push the rest back, never dropping a queued page (the queue drains back to QUEUE_MAX as pages are consumed). */
+var rabbitBusy=false;
+function rabbitCandidates(art){
+  var topics=(art.topics||[]).filter(function(t){ var f=famOf(t,[t]); return !famSuppressed(f); });
+  var viaCat=function(){
+    if(!topics.length) return Promise.resolve(null);
+    return pickFromCategory(topics[Math.floor(Math.random()*topics.length)],0).then(function(t){ return t||null; },function(){ return null; });
+  };
+  var viaLink=function(){ return linkPick(art.title).then(function(t){ return t||null; },function(){ return null; }); };
+  var order=Math.random()<0.5?[viaLink,viaCat,viaLink]:[viaCat,viaLink,viaCat];
+  var chain=Promise.resolve(null);
+  order.forEach(function(f){ chain=chain.then(function(found){ return found?found:f(); }); });
+  return chain;
+}
+function rabbitInsert(art){
+  if(!art||art._rabbitDone||rabbitBusy||art._rabbitTries>=2) return;
+  if(art._rabbitRetryAt&&Date.now()<art._rabbitRetryAt) return;
+  rabbitBusy=true; art._rabbitTries=(art._rabbitTries||0)+1;
+  var held=null;
+  rabbitCandidates(art).then(function(t){
+    if(!t) throw new Error('none');
+    held=String(t).replace(/_/g,' '); INF[held]=1;
+    return buildArticle(t,true);
+  }).then(function(a){
+    if(held) delete INF[held];
+    if(!a) throw new Error('build');
+    if(state.stack.some(function(x){ return x.title===a.title; })||queued(a.title)) throw new Error('dup');
+    a._rabbit=true; a._explore=false;
+    markSeen(a.title);
+    state.queue.unshift(a); /* nothing is discarded: the queue may sit one or more above QUEUE_MAX and drains back as pages are swiped; refills only start below QUEUE_MAX */
+    if(a.hero){ var im=new Image(); im.src=a.hero; }
+    art._rabbitDone=true;
+    state.rabbit={title:art.title,topics:art.topics||[],cats:art.cats||[]}; /* thread is armed for the picks that follow too */
+    rabbitBusy=false; fillQueue();
+  }).catch(function(){
+    if(held) delete INF[held];
+    art._rabbitRetryAt=Date.now()+20000; /* fetch failed: the queue is untouched, try once more shortly */
+    rabbitBusy=false;
+  });
+}
 function takeQueued(){
   while(state.queue.length){ var a=state.queue.shift(); if(!state.stack.some(function(x){ return x.title===a.title; })) return a; }
   return null;
@@ -1959,9 +2002,10 @@ function bootFeed(){
 }
 /* fresh profiles wait for the interest picker before the feed is built, so the first articles follow the picks */
 if(!freshProfile) bootFeed();
-window.__ws={extractReader:extractReader,buildArticle:buildArticle,fetchRandomTitle:fetchRandomTitle,setHost:function(c){ WC=c; HOST='https://'+c+'.wikipedia.org'; API=HOST+'/w/api.php'; },getHost:function(){ return HOST; },state:state,pickAndBuild:pickAndBuild};
+window.__ws={extractReader:extractReader,buildArticle:buildArticle,fetchRandomTitle:fetchRandomTitle,setHost:function(c){ WC=c; HOST='https://'+c+'.wikipedia.org'; API=HOST+'/w/api.php'; },getHost:function(){ return HOST; },state:state,pickAndBuild:pickAndBuild,rabbitInsert:rabbitInsert,takeQueued:takeQueued,goNext:goNext,activeTick:activeTick,QUEUE_MAX:QUEUE_MAX,queued:queued,render:render};
 })();
 </script>
 </body>
 </html>
+
 
