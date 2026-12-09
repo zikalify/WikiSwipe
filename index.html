@@ -308,7 +308,7 @@ function loadState(){
     try{ localStorage.setItem(lk('ws_seen'),JSON.stringify(state.seenOrder)); }catch(e){}
   }
   /* drop structural mega-categories from profiles saved before they were filtered */
-  Object.keys(state.profile).forEach(function(k){ if(CAT_BAD.test(k)){ delete state.profile[k]; delete state.profileTs[k]; } });
+  Object.keys(state.profile).forEach(function(k){ if(catBad(k)){ delete state.profile[k]; delete state.profileTs[k]; } });
   decayProfile();
   var ls=null,ck=null;
   try{ ls=JSON.parse(localStorage.getItem('ws_bm')||'null'); }catch(e){ ls=null; }
@@ -335,6 +335,66 @@ function decayProfile(){
   decayMap(state.famScores,state.famTs,DECAY_FAM_DAYS);
 }
 /* Session cool-down: topics of the last few articles shown lose half their weight per showing. */
+
+/* ---------- boredom guard: cluster load, cool-down, rabbit chain cap ----------
+   A "cluster" is the set of category names that share a distinctive word ("Italian revolutionaries", "Italian martyrs").
+   The old guard only halved a topic once (recentCats is de-duplicated) and only capped whole families, so a big profile
+   squared its way into one narrow cluster and the rabbit hole kept re-arming inside it. */
+var CL_WIN=30, CL_HALF=4, CL_COOL_N=8, CL_COOL_BORED=2, CL_COOL_MS=30*60*1000, RABBIT_CHAIN_MAX=3, CL_STOP={};
+'list lists people births deaths century centuries history from with that this articles article category born died stubs'.split(' ').forEach(function(w){ CL_STOP[w]=1; });
+state.recentLog=[]; state.cool={}; state.chainLen=0;
+function clTok(names){
+  var o={};
+  (names||[]).forEach(function(n){
+    String(n||'').toLowerCase().split(/[^\p{L}]+/u).forEach(function(w){
+      if(w.length<4||CL_STOP[w]) return;
+      if(w.length>5&&/ies$/.test(w)) w=w.slice(0,-3)+'y'; else if(w.length>4&&/s$/.test(w)) w=w.slice(0,-1);
+      o[w]=1;
+    });
+  });
+  return Object.keys(o);
+}
+function clLoad(tok){
+  if(!tok.length) return 0;
+  var n=0;
+  state.recentLog.forEach(function(e){
+    var sh=0; tok.forEach(function(t){ if(e.tok.indexOf(t)>-1) sh++; });
+    if(sh) n+=sh>=2?1:0.5;
+  });
+  return n;
+}
+function clMult(tok){
+  if(!tok.length) return 1;
+  var l=clLoad(tok), m=1/(1+Math.pow(l/CL_HALF,2)), now=Date.now(), c=0;
+  tok.forEach(function(t){ if((state.cool[t]||0)>now) c++; });
+  if(c&&c*2>=tok.length) m*=0.15; /* cooling down: a rested cluster comes back after the cool-down */
+  return Math.max(0.03,m);
+}
+function clMultCats(cats){
+  var cs=(cats||[]).slice(0,8); if(!cs.length) return 1;
+  var sum=0; cs.forEach(function(c){ sum+=clMult(clTok([c])); });
+  return sum/cs.length;
+}
+function clNote(art){
+  var tok=clTok((art.topics||[]).concat((art.cats||[]).slice(0,6)));
+  var e={tok:tok,bored:false}; art._cl=e;
+  state.recentLog.push(e); while(state.recentLog.length>CL_WIN) state.recentLog.shift();
+  state.chainLen=art._rabbit?(state.chainLen+1):0;
+  clCheckCool(tok);
+}
+function clCheckCool(tok){
+  var now=Date.now();
+  tok.forEach(function(t){
+    if((state.cool[t]||0)>now) return;
+    var n=0,b=0;
+    state.recentLog.forEach(function(e){ if(e.tok.indexOf(t)>-1){ n++; if(e.bored) b++; } });
+    if(n>=CL_COOL_N||(b>=CL_COOL_BORED&&n>=3)){
+      state.cool[t]=now+CL_COOL_MS;
+      /* actually decay the weight of every topic in the cluster, so it does not bounce straight back */
+      Object.keys(state.profile).forEach(function(k){ if(clTok([k]).indexOf(t)>-1&&state.profile[k]>0) state.profile[k]=Math.round(state.profile[k]*0.7*100)/100; });
+    }
+  });
+}
 function cooledEntries(entries){
   return entries.map(function(e){
     var c=0; state.recentCats.forEach(function(t){ if(t===e[0]) c++; });
@@ -451,6 +511,16 @@ function pickFromCategory(topic,depth){
     return null;
   });
 }
+/* Word count that works for every script: spaced scripts by whitespace, Chinese/Japanese kanji and kana by characters (about 1.8 per word),
+   Thai, Lao, Burmese and Khmer by characters (about 5 per word). Without this a Chinese or Thai article counted as a handful of words. */
+var CJK_RE=/[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff]/g, SEA_RE=/[\u0e00-\u0eff\u1000-\u109f\u1780-\u17ff]/g;
+function countWords(t){
+  t=String(t||'');
+  var cjk=(t.match(CJK_RE)||[]).length, sea=(t.match(SEA_RE)||[]).length;
+  var rest=(cjk||sea)?t.replace(CJK_RE,' ').replace(SEA_RE,' '):t;
+  rest=rest.trim();
+  return Math.round((rest?rest.split(/\s+/).length:0)+cjk/1.8+sea/5);
+}
 function catName(t){ var i=t.indexOf(':'); return i>-1?t.substring(i+1):t; }
 function okTitle(t){
   return !REJ[t] && !INF[t] && !/^(List|Lists|Index|Outline|Timeline|Glossary) of /i.test(t) && !/^(Liste|Lista|Listas|Elenco|Anexo|Liste de|Liste des|Liste d|Список|Danh sách|Daftar)\b/i.test(t) && !/\(disambiguation\)$/i.test(t) && t.indexOf(':')===-1;
@@ -462,6 +532,18 @@ function fetchSummary(title){
 function fetchHtml(title){
   return tfetch(HOST+'/api/rest_v1/page/mobile-html/'+encodeURIComponent(title))
     .then(function(r){ if(!r.ok) throw new Error('html'); return r.text(); });
+}
+/* Editions whose birth/death categories could not be matched by pattern: ask Wikidata whether the page is a human (instance of Q5). Two small requests per built article. */
+function fetchHuman(title){
+  return jget(API+'?action=query&format=json&origin=*&prop=pageprops&ppprop=wikibase_item&titles='+encodeURIComponent(title)).then(function(d){
+    var q=null, pages=(d.query&&d.query.pages)||{};
+    Object.keys(pages).forEach(function(k){ var pp=pages[k]&&pages[k].pageprops; if(pp&&pp.wikibase_item) q=pp.wikibase_item; });
+    if(!q) return false;
+    return jget('https://www.wikidata.org/w/api.php?action=wbgetclaims&format=json&origin=*&entity='+q+'&property=P31').then(function(c){
+      var cl=(c.claims&&c.claims.P31)||[];
+      return cl.some(function(x){ var v=x.mainsnak&&x.mainsnak.datavalue&&x.mainsnak.datavalue.value; return !!v&&v.id==='Q5'; });
+    });
+  }).catch(function(){ return false; });
 }
 var catsC={};
 function fetchCategories(title){
@@ -493,7 +575,34 @@ var FAM_RULES=[
   ['literature',/\b(novels?|novelists?|literature|poets?|poetry|writers?|authors?)\b/i],
   ['biography',/\b\d{4} births\b|\b\d{4} deaths\b|\bliving people\b/i]
 ];
+/* Other languages: the English patterns above only read English category names, so every non-English edition uses family words and
+   biography patterns generated from that edition's own category names (interlanguage links from the English root categories),
+   stored in its language pack as I18N[lang].ld = {f:{family:[stems]}, b:[biography category regexes]}. English and Simple English keep the rules above. */
+var EN_LIKE=(WC==='en'||WC==='simple');
+var BIO_FLAG='\u0001human';
+var LDR=null;
+(function(){
+  var p=window.I18N&&I18N[LANG], d=p&&p.ld;
+  if(EN_LIKE||!d) return;
+  LDR={fam:d.f||{},bio:[]};
+  (d.b||[]).forEach(function(x){ try{ LDR.bio.push(new RegExp(x,'i')); }catch(e){} });
+})();
+function ldFamsOf(title,cats){
+  var out=[],cl=cats||[],i,f;
+  var s=(title+' '+cl.join(' ')).toLowerCase();
+  Object.keys(LDR.fam).forEach(function(f){ var st=LDR.fam[f]; for(var j=0;j<st.length;j++){ if(s.indexOf(st[j])>-1){ out.push(f); break; } } });
+  var bio=false;
+  for(i=0;i<cl.length&&!bio;i++){ if(cl[i]===BIO_FLAG) bio=true; else for(f=0;f<LDR.bio.length;f++){ if(LDR.bio[f].test(cl[i])){ bio=true; break; } } }
+  if(bio) out.push('biography');
+  return out;
+}
+function catBad(c){
+  if(CAT_BAD.test(c)) return true;
+  if(LDR) for(var i=0;i<LDR.bio.length;i++) if(LDR.bio[i].test(c)) return true;
+  return c===BIO_FLAG;
+}
 function famOf(title,cats){
+  if(LDR){ var l=ldFamsOf(title,cats); return l.length?l[0]:'other'; }
   var s=title+' '+(cats||[]).join(' ');
   for(var i=0;i<FAM_RULES.length;i++) if(FAM_RULES[i][1].test(s)) return FAM_RULES[i][0];
   return 'other';
@@ -501,6 +610,7 @@ function famOf(title,cats){
 /* Every family a title belongs to, not just the first match: a medieval king is 'military' or 'politics' by first match,
    but he is also a biography, and skipping him must teach both. */
 function famsOf(title,cats){
+  if(LDR) return ldFamsOf(title,cats);
   var s=title+' '+(cats||[]).join(' '),out=[];
   for(var i=0;i<FAM_RULES.length;i++) if(FAM_RULES[i][1].test(s)) out.push(FAM_RULES[i][0]);
   return out;
@@ -514,7 +624,7 @@ function famsBlocked(title,cats){
 function fetchCatsBatch(titles){
   var need=titles.filter(function(t){ return !catsC[t]; }).slice(0,50);
   if(!need.length) return Promise.resolve();
-  return jget(API+'?action=query&format=json&origin=*&prop=categories&cllimit=500&clnamespace=14&titles='+encodeURIComponent(need.join('|')))
+  return jget(API+'?action=query&format=json&origin=*&prop=categories&clshow=!hidden&cllimit=500&clnamespace=14&titles='+encodeURIComponent(need.join('|')))
     .then(function(d){
       var pages=(d.query&&d.query.pages)||{};
       Object.keys(pages).forEach(function(k){ var p=pages[k]; if(p&&p.title) catsC[p.title]=(p.categories||[]).map(function(c){ return catName(c.title); }); });
@@ -524,7 +634,7 @@ function cleanTopics(cats){
   var out=[];
   for(var i=0;i<cats.length && out.length<6;i++){
     var c=cats[i];
-    if(c.length>46||CAT_BAD.test(c)) continue;
+    if(c.length>46||catBad(c)) continue;
     if(out.indexOf(c)===-1) out.push(c);
   }
   return out;
@@ -565,7 +675,7 @@ function cleanTable(t){
   });
   if(c.querySelectorAll('tr').length<2||(c.textContent||'').replace(/\s+/g,' ').trim().length<30) return null;
   var h=c.outerHTML;
-  return {html:'<div class="tw">'+h+'</div>', words:txt.split(' ').length};
+  return {html:'<div class="tw">'+h+'</div>', words:countWords(txt)};
 }
 function imgKey(u){
   try{ u=decodeURIComponent(u); }catch(e){}
@@ -687,7 +797,7 @@ function extractReader(html,heroUrl){
       if(cf&&dropFigs.indexOf(cf)>-1) continue;
       var ct=(el.textContent||'').trim();
       if(!ct) continue;
-      words+=ct.split(/\s+/).length; if(words>3200) break;
+      words+=countWords(ct); if(words>3200) break;
       out.push('<p class="cap">'+el.innerHTML+'</p>');
       continue;
     }
@@ -696,10 +806,23 @@ function extractReader(html,heroUrl){
     if(/^(this|parts of this)\s+(article|section|page|list|entry|table|paragraph)\s+(incorporates|contains|includes|is based|draws|uses|is derived)/i.test(txt)) continue;
     if(txt.length<2) continue;
     if(/\{\{|\}\}|\[\[|\]\]|Lua error|Script error|Cite error|Expression error|Template:|\bwikitable\b|\|\s*class=|\|\-\-/.test(txt)) continue;
-    if(tag==='P'&&txt.length<40) continue;
-    words+=txt.split(/\s+/).length;
+    /* very short paragraphs are usually labels or leftovers, but a real one-line sentence ("Conley is an out lesbian.") is content:
+       keep a short paragraph when, citation marks aside, it is a few characters of prose ending in sentence punctuation. Length is in characters,
+       so a short Chinese or Japanese sentence counts too. */
+    if(tag==='P'&&txt.length<40){
+      var tc=txt.replace(/\[[^\]]{1,6}\]/g,'').replace(/\s+/g,' ').trim();
+      var minC=(CJK_RE.test(tc)||SEA_RE.test(tc))?4:10; CJK_RE.lastIndex=0; SEA_RE.lastIndex=0;
+      if(!(tc.length>=minC&&/[.!?\u2026\u3002\uff01\uff1f\u061f\u0964\u0965\u06d4\u0589\u1362\u104b][\"'\u00bb\u201d\u2019)\]\u300d\u300f]*$/.test(tc))) continue;
+    }
+    words+=countWords(txt);
     if(words>3200) break;
     out.push('<'+tag.toLowerCase()+'>'+el.innerHTML+'</'+tag.toLowerCase()+'>');
+  }
+  /* a heading with nothing under it (its text was all filtered out) is dropped, repeatedly, so no empty section titles remain */
+  var hl=function(x){ var m=/^<h([234])>/.exec(x||''); return m?+m[1]:0; };
+  for(var pass=0,chg=true;chg&&pass<6;pass++){
+    chg=false;
+    for(var oi=out.length-1;oi>=0;oi--){ var lv=hl(out[oi]); if(lv&&(oi===out.length-1||(hl(out[oi+1])&&hl(out[oi+1])<=lv))){ out.splice(oi,1); chg=true; } }
   }
   while(out.length&&/^<h[234]>/.test(out[out.length-1])) out.pop();
   if(extHtml) out.push(extHtml);
@@ -725,9 +848,11 @@ function buildArticle(title,requireUnseen){
   var orig=title;
   return Promise.all([fetchSummary(title).catch(function(){return null;}),
                       fetchHtml(title).catch(function(){return null;}),
-                      fetchCategories(title).catch(function(){return [];})])
+                      fetchCategories(title).catch(function(){return [];}),
+                      (LDR&&!LDR.bio.length)?fetchHuman(title):Promise.resolve(false)])
   .then(function(rs){
     var sum=rs[0], html=rs[1], cats=rs[2];
+    if(rs[3]) cats=cats.concat([BIO_FLAG]); /* edition with no birth/death category pattern: Wikidata says this page is a person */
     if(!tap&&sum&&sum.type==='disambiguation'){ REJ[title]=1; throw new Error('dab'); }
     if(!html) throw new Error('nohtml');
     /* resolve redirects to the canonical title, so an alias of an already-seen article counts as seen */
@@ -743,7 +868,7 @@ function buildArticle(title,requireUnseen){
       desc:desc,
       hero:(sum&&sum.thumbnail&&sum.thumbnail.source)||'',
       body:body,
-      words:(body.replace(/<[^>]*>/g,' ').trim().split(/\s+/).filter(Boolean).length),
+      words:countWords(body.replace(/<[^>]*>/g,' ')),
       topics:cleanTopics(cats),
       cats:cats
     };
@@ -771,18 +896,60 @@ function bumpFam(fam,d){
    These learn what an article is ABOUT when its categories are too coarse. */
 var STOPWORDS={};
 'about,above,across,after,again,against,also,among,and,another,any,are,around,because,became,become,been,before,began,being,below,between,both,but,called,came,can,could,day,days,did,does,done,down,during,each,early,either,even,ever,every,few,first,for,form,found,four,from,further,gave,get,give,given,goes,going,gone,good,great,had,has,have,having,her,here,hers,high,him,himself,his,how,however,into,its,itself,just,keep,kept,know,known,large,last,late,later,least,left,less,life,like,likely,list,little,long,look,made,main,major,make,makes,making,man,many,may,men,might,more,most,much,must,name,named,names,near,need,never,new,next,not,notable,now,number,off,often,old,once,one,only,other,others,our,out,over,own,part,people,per,place,point,published,put,rather,real,right,said,same,say,second,see,seem,seems,seen,several,she,should,show,shown,side,similar,since,small,some,something,still,such,take,taken,takes,than,that,the,their,them,then,there,these,they,thing,things,think,this,those,though,three,through,time,times,told,too,took,total,toward,towards,two,under,until,upon,use,used,uses,using,very,via,was,way,ways,well,went,were,what,when,where,which,while,who,whole,whom,whose,why,will,with,within,without,women,work,works,world,would,year,years,yet,you,young,your'.split(',').forEach(function(w){ STOPWORDS[w]=1; });
+/* Adaptive stop list for every language: a word found in more than a fifth of the articles read so far is a function word, not a topic.
+   The English list above covers English; this covers every other language without shipping 300 word lists. */
+var DF_MIN_DOCS=15, DF_RATIO=0.2, DF_KEEP=900;
+var dfState=null;
+function dfLoad(){
+  if(dfState) return dfState;
+  dfState={n:0,w:{},dirty:0};
+  try{ var o=JSON.parse(localStorage.getItem(lk('ws_df'))||'null'); if(o&&o.w){ dfState.n=o.n||0; dfState.w=o.w; } }catch(e){}
+  return dfState;
+}
+function dfStop(w){ var d=dfLoad(); return d.n>=DF_MIN_DOCS&&(d.w[w]||0)/d.n>DF_RATIO; }
+function dfNote(words){
+  var d=dfLoad(), seen={};
+  words.forEach(function(w){ if(!seen[w]){ seen[w]=1; d.w[w]=(d.w[w]||0)+1; } });
+  d.n++; d.dirty++;
+  if(d.n>400){ d.n=Math.round(d.n/2); Object.keys(d.w).forEach(function(k){ d.w[k]=Math.floor(d.w[k]/2); if(!d.w[k]) delete d.w[k]; }); }
+  var ks=Object.keys(d.w);
+  if(ks.length>DF_KEEP*2){ ks.sort(function(a,b){ return d.w[b]-d.w[a]; }).slice(DF_KEEP).forEach(function(k){ delete d.w[k]; }); }
+  if(d.dirty>=5){ d.dirty=0; try{ localStorage.setItem(lk('ws_df'),JSON.stringify({n:d.n,w:d.w})); }catch(e){} }
+}
+var TERM_RE=null; try{ TERM_RE=new RegExp("[\\p{L}\\p{M}][\\p{L}\\p{M}'\u2019-]{3,}","gu"); }catch(e){ TERM_RE=/[a-z][a-z'-]{3,}/g; }
+var SEG=null; try{ if(window.Intl&&Intl.Segmenter) SEG=new Intl.Segmenter(LANG,{granularity:'word'}); }catch(e){}
+function termTokens(text){
+  var lower=text.toLowerCase();
+  var un=(lower.match(CJK_RE)||[]).length+(lower.match(SEA_RE)||[]).length;
+  if(un>lower.length*0.15){
+    /* Chinese, Japanese, Thai, Lao, Burmese, Khmer have no spaces: needs the browser's word segmenter, otherwise no keyword learning (categories still learn) */
+    if(!SEG) return [];
+    var out=[]; var it=SEG.segment(lower.slice(0,8000));
+    for(var x of it){ if(x.isWordLike&&x.segment.length>=2&&!/^[\d\s]+$/.test(x.segment)&&!/^[\u3040-\u309f]{1,2}$/.test(x.segment)&&!(SEA_RE.test(x.segment)&&x.segment.length<3)){ out.push(x.segment); } SEA_RE.lastIndex=0; }
+    return out;
+  }
+  return lower.match(TERM_RE)||[];
+}
 function extractTerms(art){
-  var text=(art.body||'').replace(/<[^>]*>/g,' ').slice(0,20000);
+  var text=(art.body||'').replace(/<[^>]*>/g,' ').replace(/&(?:[a-z]+|#\d+);/gi,' ').slice(0,20000);
   var counts={};
-  var words=text.toLowerCase().match(/[a-z][a-z'-]{3,}/g)||[];
+  var words=termTokens(text);
   words.forEach(function(w){
-    w=w.replace(/^[-']+|[-']+$/g,'');
-    if(w.length<4||STOPWORDS[w]) return;
+    w=w.replace(/^[-'\u2019]+|[-'\u2019]+$/g,'');
+    var un=CJK_RE.test(w)||SEA_RE.test(w); CJK_RE.lastIndex=0; SEA_RE.lastIndex=0;
+    if(w.length<(un?2:4)||STOPWORDS[w]||dfStop(w)) return;
     counts[w]=(counts[w]||0)+1;
   });
   return Object.keys(counts).map(function(k){ return [k,Math.min(counts[k],3)]; })
     .sort(function(a,b){ return b[1]-a[1]; }).slice(0,8)
     .map(function(e){ return e[0]; });
+}
+/* Note every shown article's distinct words for the stop list (once per article, not per block). */
+function dfNoteArticle(art){
+  if(art._dfDone) return; art._dfDone=1;
+  var text=(art.body||'').replace(/<[^>]*>/g,' ').replace(/&(?:[a-z]+|#\d+);/gi,' ').slice(0,20000);
+  var set={}; termTokens(text).forEach(function(w){ if(w.length>=2) set[w]=1; });
+  dfNote(Object.keys(set));
 }
 /* Engagement scoring: time vs expected read time, plus scroll depth, relative to your own median. */
 var WPM=200, MIN_HISTORY=10;
@@ -880,13 +1047,14 @@ function applyDwell(){
     if(fl.indexOf(fam)===-1) fl.push(fam);
     fl.forEach(function(f){ bumpFam(f,cold?-1.5:(f===fam?-1:-0.5)); });
     if(art._rabbit) state.rabbit=null; /* a skipped rabbit-hole pick ends the thread */
+    if(art._cl){ art._cl.bored=true; clCheckCool(art._cl.tok); }
   };
   /* cold start: the first articles she actually reads count about double, and every family the article belongs to is credited,
      so the first real signal quickly outweighs the exploration pool */
   var pos=function(d){
     var dd=Math.min(cold?9:5,d*mult*(cold?2:1)); bump(art.topics,dd); if(readT.length) bumpTerms(readT,dd*TERM_BUMP);
     if(cold){ var fl=famsOf(art.title,art.cats||art.topics); if(fl.indexOf(fam)===-1) fl.push(fam); fl.forEach(function(f){ bumpFam(f,1); }); } else bumpFam(fam,0.5);
-    state.rabbit={title:art.title,topics:art.topics||[],cats:art.cats||[]}; /* a real read arms the rabbit hole */
+    if(!art._rabbit||state.chainLen<RABBIT_CHAIN_MAX) state.rabbit={title:art.title,topics:art.topics||[],cats:art.cats||[]}; /* a real read arms the rabbit hole, but a chain of rabbit pages stops at RABBIT_CHAIN_MAX */
   };
   if(hist.length<MIN_HISTORY){
     if(dt>=8) pos(dt/12);
@@ -940,13 +1108,13 @@ function coldSeedPick(){
   var pool=[];
   COLD_SEEDS.forEach(function(en){
     if(coldRecent.indexOf(en)>-1) return;
-    var p=window.I18N&&I18N[LANG]&&I18N[LANG].seeds, lab=(p&&p[en])||(WC==='en'?en:null);
+    var pk=window.I18N&&I18N[LANG], cp=pk&&pk.cold, sp=pk&&pk.seeds, lab=EN_LIKE?en:((cp&&cp[en])||(WC===LANG&&sp&&sp[en])||null);
     if(lab) pool.push([en,lab]);
   });
   if(!pool.length) return Promise.resolve(null);
   var e=pool[Math.floor(Math.random()*pool.length)];
   coldRecent.push(e[0]); while(coldRecent.length>10) coldRecent.shift();
-  return jget(API+'?action=query&format=json&origin=*&generator=search&gsrnamespace=0&gsrlimit=15&prop=categories&cllimit=50&clnamespace=14&gsrsearch='+encodeURIComponent(e[1]))
+  return jget(API+'?action=query&format=json&origin=*&generator=search&gsrnamespace=0&gsrlimit=15&prop=categories&clshow=!hidden&cllimit=50&clnamespace=14&gsrsearch='+encodeURIComponent(e[1]))
     .then(function(d){
       var pages=Object.keys((d.query&&d.query.pages)||{}).map(function(k){ return d.query.pages[k]; });
       var cs=pages.map(function(p){ var cats=(p.categories||[]).map(function(c){ return catName(c.title); }); catsC[p.title]=cats; return {title:p.title,cats:cats,fam:famOf(p.title,cats),score:1.5}; });
@@ -968,12 +1136,13 @@ function rankPick(cands){
   var entries=ok.map(function(c){
     var w=Math.max(0.2,c.score+2*(state.famScores[c.fam]||0));
     if(cold&&c.fam!=='other'){ var n=0; state.recentFams.forEach(function(f){ if(f===c.fam) n++; }); w=w/(1+2*n); } /* cold start: spread across families, a family that just showed is much less likely again */
-    return [c.title,Math.max(0.05,w)];
+    w*=clMultCats(c.cats);
+    return [c.title,Math.max(0.01,w)];
   });
   return weightedPick(entries);
 }
 function fetchRandomBatchRaw(){
-  return jget(API+'?action=query&format=json&origin=*&generator=random&grnnamespace=0&grnlimit=20&prop=categories&cllimit=50&clnamespace=14')
+  return jget(API+'?action=query&format=json&origin=*&generator=random&grnnamespace=0&grnlimit=20&prop=categories&clshow=!hidden&cllimit=50&clnamespace=14')
     .then(function(d){
       return Object.keys((d.query&&d.query.pages)||{}).map(function(k){
         var p=d.query.pages[k];
@@ -1025,7 +1194,7 @@ function searchByTerms(){
   }
   state.recentQueries.push(picked.join(' '));
   while(state.recentQueries.length>3) state.recentQueries.shift();
-  return jget(API+'?action=query&format=json&origin=*&generator=search&gsrnamespace=0&gsrlimit=15&prop=categories&cllimit=50&clnamespace=14&gsrsearch='+encodeURIComponent(picked.join(' ')))
+  return jget(API+'?action=query&format=json&origin=*&generator=search&gsrnamespace=0&gsrlimit=15&prop=categories&clshow=!hidden&cllimit=50&clnamespace=14&gsrsearch='+encodeURIComponent(picked.join(' ')))
     .then(function(d){
       var pages=Object.keys((d.query&&d.query.pages)||{}).map(function(k){ return d.query.pages[k]; });
       pages.sort(function(a,b){ return (a.index||99)-(b.index||99); });
@@ -1062,17 +1231,32 @@ function adjacentPick(){
   var topic=tops[Math.floor(Math.random()*tops.length)];
   return fetchCategoryMembers(topic).then(function(members){
     var subs=[];
-    members.forEach(function(m){ if(m.ns===14){ var s=catName(m.title); if(!(s in state.profile)&&!CAT_BAD.test(s)) subs.push(s); } });
+    members.forEach(function(m){ if(m.ns===14){ var s=catName(m.title); if(!(s in state.profile)&&!catBad(s)) subs.push(s); } });
     if(!subs.length) return null;
-    var sub=subs[Math.floor(Math.random()*subs.length)];
-    if(famSuppressed(famOf(sub,[sub]))||famAtCap(famOf(sub,[sub]))) return null;
+    for(var si=subs.length-1;si>0;si--){ var sj=Math.floor(Math.random()*(si+1)),st=subs[si];subs[si]=subs[sj];subs[sj]=st; }
+    /* maintenance and tracking subcategories are hidden categories in every language: skip them */
+    return hiddenCats(subs.slice(0,6)).then(function(hid){
+      var ok=subs.slice(0,6).filter(function(x){ return !hid[x]&&!famSuppressed(famOf(x,[x]))&&!famAtCap(famOf(x,[x])); });
+      return ok.length?ok[0]:null;
+    }).then(function(sub){
+    if(!sub) return null;
     return pickFromCategory(sub,0).then(function(t){
       if(!t) return null;
       var tf=famOf(t,[]);
       if(tf!=='other'&&(famSuppressed(tf)||famAtCap(tf))) return null;
       return t;
     });
+    });
   },function(){ return null; });
+}
+function hiddenCats(names){
+  if(!names.length) return Promise.resolve({});
+  return jget(API+'?action=query&format=json&origin=*&prop=pageprops&ppprop=hiddencat&titles='+encodeURIComponent(names.map(function(n){ return 'Category:'+n; }).join('|')))
+    .then(function(d){
+      var out={}, pages=(d.query&&d.query.pages)||{};
+      Object.keys(pages).forEach(function(k){ var pg=pages[k]; if(pg&&pg.pageprops&&('hiddencat' in pg.pageprops)) out[catName(pg.title)]=1; });
+      return out;
+    },function(){ return {}; });
 }
 function pickNextTitle(){
   var entries=cooledEntries(Object.keys(state.profile).map(function(k){return [k,state.profile[k]];}).filter(function(e){return e[1]>0;}));
@@ -1081,6 +1265,7 @@ function pickNextTitle(){
   /* warm profiles: square the category weights so strong interests dominate and the long tail fades,
      and let exploration adapt to how recent interest picks did instead of a fixed rate */
   if(warm) entries=entries.map(function(e){ return [e[0],Math.round(e[1]*e[1]*100)/100]; });
+  entries=entries.map(function(e){ return [e[0],Math.max(0.001,e[1]*clMult(clTok([e[0]])))]; });
   var explore=Math.random()<(warm?expRate():EXPLORE_RATE)||(entries.length===0&&!hasTerms);
   lastPickExplore=explore; lastPickRabbit=false;
   var steps,i;
@@ -1120,10 +1305,11 @@ function pickNextTitle(){
     var termPick=function(){ return searchByTerms().then(function(cs){ return rankPick(cs); }); };
     var rabbitPick=function(){
       /* rabbit hole: after a finished read, follow that article's links or its category neighbours */
-      if(!state.rabbit||Math.random()>=RABBIT_RATE) return Promise.resolve(null);
+      if(!state.rabbit||Math.random()>=RABBIT_RATE||state.chainLen>=RABBIT_CHAIN_MAX) return Promise.resolve(null);
       var r=state.rabbit;
+      if(clMult(clTok((r.topics||[]).concat((r.cats||[]).slice(0,6))))<0.5) return Promise.resolve(null); /* the thread sits in a saturated cluster */
       if(r.title&&Math.random()<0.5) return linkPick(r.title);
-      var tp=(r.topics||[]).filter(function(t){ var f=famOf(t,[t]); return !famSuppressed(f)&&!famAtCap(f); });
+      var tp=(r.topics||[]).filter(function(t){ var f=famOf(t,[t]); return !famSuppressed(f)&&!famAtCap(f)&&clMult(clTok([t]))>=0.5; });
       if(!tp.length) return Promise.resolve(null);
       return pickFromCategory(tp[Math.floor(Math.random()*tp.length)],0).then(function(t){
         if(!t) return null;
@@ -1225,7 +1411,7 @@ function render(art){
   var ld=isRtl(LANG)?'rtl':'ltr'; aTitle.dir=ld; aDesc.dir=ld; aBody.dir=ld;
   scroll.scrollTop=0;
   state.clearing=false; state.shownAt=Date.now(); state.activeMs=0; state.noScroll=false; state.lastTick=Date.now(); state.lastInteract=Date.now(); state.maxDepth=0; state.scrolled=false; state.scrollDist=0; state.lastTop=0;
-  markSeen(art.title);
+  markSeen(art.title); try{ dfNoteArticle(art); }catch(e){}
   /* history: only articles actually shown, not prefetched queue entries */
   var vdi=state.viewed.indexOf(art.title); if(vdi>-1) state.viewed.splice(vdi,1);
   state.viewed.push(art.title);
@@ -1237,6 +1423,7 @@ function render(art){
   var fi=state.recentFams.indexOf(fam); if(fi>-1) state.recentFams.splice(fi,1);
   state.recentFams.push(fam);
   while(state.recentFams.length>10) state.recentFams.shift();
+  try{ clNote(art); }catch(e){}
   observeBlocks(art);
   updateStar();
   hideLoading();
@@ -1333,6 +1520,8 @@ function rabbitCandidates(art){
 function rabbitInsert(art){
   if(!art||art._rabbitDone||rabbitBusy||art._rabbitTries>=2) return;
   if(art._rabbitRetryAt&&Date.now()<art._rabbitRetryAt) return;
+  if(art._rabbit&&state.chainLen>=RABBIT_CHAIN_MAX){ art._rabbitDone=true; return; } /* chain cap */
+  if(art._cl&&clMult(art._cl.tok)<0.5){ art._rabbitDone=true; return; } /* saturated cluster: do not dig deeper */
   rabbitBusy=true; art._rabbitTries=(art._rabbitTries||0)+1;
   var held=null;
   rabbitCandidates(art).then(function(t){
